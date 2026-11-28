@@ -1,0 +1,349 @@
+"""Real-time voice conversation with JARVIS (Etap 1 of the phone assistant): browser ⇄ JARVIS ⇄ speech-to-speech model.
+
+Audio path: microphone PCM16 16 kHz mono → WebSocket /api/v1/voice/live → provider (Gemini Live) → PCM16 24 kHz
+back to the browser. The provider does voice activity detection, end-of-turn detection and barge-in; JARVIS relays
+``interrupted`` so the browser stops playback at once. Tools run inside JARVIS (gate, day plan, parts, web answer)
+with the caller's own permissions — the model only asks for them, it never executes anything by itself.
+
+The same session class will serve the phone gateway later (Twilio Media Streams → 8 kHz μ-law converted to PCM), so
+nothing here is browser-specific except the WebSocket framing in main.py. The provider is replaceable: anything that
+implements ``LiveProvider`` (connect/send_audio/send_text/send_tool_response/events/close) works.
+"""
+import asyncio
+import base64
+import json
+import logging
+import re
+import time
+from datetime import datetime
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+log = logging.getLogger('jarvis.live')
+
+SECRET_MASK = '••••••••'
+GEMINI_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+VOICES = ('Charon', 'Orus', 'Fenrir', 'Puck', 'Kore', 'Aoede')
+IN_RATE = 16000
+OUT_RATE = 24000
+MAX_AUDIO_CHUNK = 64 * 1024          # one browser frame (≈2 s of 16 kHz PCM16)
+MAX_PROVIDER_MESSAGE = 8 * 1024 * 1024
+TOOL_TIMEOUT = 25.0
+TOOL_RESULT_CHARS = 4000
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class LiveConfig(Strict):
+    enabled: bool = False
+    provider: Literal['gemini'] = 'gemini'
+    api_key: str = Field(default='', max_length=200)
+    model: str = Field(default='gemini-3.8-live', max_length=80, pattern=r'^[a-z0-9][a-z0-9.-]{2,79}$')
+    voice: Literal['Charon', 'Orus', 'Fenrir', 'Puck', 'Kore', 'Aoede'] = 'Charon'
+    max_minutes: int = Field(default=30, ge=1, le=120)
+    instructions: str = Field(default='', max_length=1500, description='Extra persona notes from the owner')
+
+    def masked(self):
+        data = self.model_dump()
+        data['api_key_set'] = bool(self.api_key)
+        data['api_key'] = SECRET_MASK if self.api_key else ''
+        return data
+
+
+def install(c):
+    c.execute('INSERT OR IGNORE INTO device_config VALUES(?,?,?,?)', ('live_voice', LiveConfig().model_dump_json(), 0, time.time()))
+
+
+def load(c):
+    row = c.execute("SELECT value,revision FROM device_config WHERE id='live_voice'").fetchone()
+    if row is None:
+        return LiveConfig(), 0
+    try:
+        return LiveConfig.model_validate_json(row[0]), row[1]
+    except ValidationError:
+        return LiveConfig(), row[1]
+
+
+def save(c, incoming, expected_revision):
+    stored, revision = load(c)
+    if expected_revision != revision:
+        raise HTTPException(409, 'Configuration changed; reload and retry')
+    if isinstance(incoming, dict):
+        incoming = {key: value for key, value in incoming.items() if key != 'api_key_set'}
+        if incoming.get('api_key') in (SECRET_MASK, None):
+            incoming['api_key'] = stored.api_key
+        elif isinstance(incoming.get('api_key'), str):
+            incoming['api_key'] = incoming['api_key'].strip()
+    try:
+        config = LiveConfig.model_validate(incoming)
+    except ValidationError as exc:
+        detail = '; '.join('.'.join(str(x) for x in e['loc']) + ': ' + e['msg'] for e in exc.errors()[:4])
+        raise HTTPException(422, 'Invalid configuration: ' + detail) from None
+    if config.api_key and not re.fullmatch(r'[A-Za-z0-9_-]{30,120}', config.api_key):
+        raise HTTPException(422, 'Invalid configuration: api_key: expected a Google AI Studio API key')
+    c.execute("UPDATE device_config SET value=?,revision=revision+1,updated=? WHERE id='live_voice'", (config.model_dump_json(), time.time()))
+    return config, revision + 1
+
+
+# --------------------------------------------------------------------------------------------- persona and tools
+
+PERSONA = """Jesteś JARVIS — osobisty asystent właściciela warsztatu samochodowego, rozmawiasz z nim głosem na żywo.
+Styl: spokojny, elegancki, kompetentny, po polsku. Krótko i konkretnie; dłużej tylko, gdy temat tego wymaga. Bez formułek infolinii, bez powtarzania polecenia. Delikatny humor dozwolony.
+Rozumiesz niedokończone zdania i skróty myślowe; przy niejasności zadaj jedno krótkie pytanie.
+Zasady twarde:
+- Dane o warsztacie, bramie, częściach i terminach bierzesz WYŁĄCZNIE z narzędzi. Nie wymyślaj liczb, nazwisk ani terminów.
+- Nigdy nie mów, że coś zrobiłeś, jeśli narzędzie nie zwróciło sukcesu. Błąd narzędzia przekaż wprost i zaproponuj, co dalej.
+- Ruch bramy: gdy narzędzie odpowie, że wymaga potwierdzenia, zapytaj właściciela i wywołaj ponownie z potwierdzone=true dopiero po jego wyraźnym „tak”.
+- Dane techniczne (momenty dokręcania, pojemności, luzy) sprawdzaj narzędziem pytanie_z_internetu i mów, skąd pochodzą.
+- Jeżeli właściciel przerwie Ci w pół zdania, nie wracaj do przerwanej myśli, tylko odpowiedz na nowe."""
+
+TOOLS = [{'functionDeclarations': [
+    {'name': 'brama', 'description': 'Stan bramy warsztatu albo polecenie dla niej. Brama jednoprzyciskowa: akcja "uruchom".',
+     'parameters': {'type': 'OBJECT', 'properties': {
+         'akcja': {'type': 'STRING', 'enum': ['stan', 'uruchom', 'otworz', 'zamknij', 'stop']},
+         'potwierdzone': {'type': 'BOOLEAN', 'description': 'true tylko po wyraźnym potwierdzeniu właściciela'}},
+         'required': ['akcja']}},
+    {'name': 'plan_dnia', 'description': 'Dzisiejsze zlecenia i odbiory z AutoLogiki (prawdziwe dane warsztatu).'},
+    {'name': 'czesci_do_zamowienia', 'description': 'Części do zamówienia według AutoLogiki.'},
+    {'name': 'pytanie_z_internetu', 'description': 'Wyszukuje w internecie dane techniczne lub aktualne informacje i zwraca odpowiedź ze źródłami.',
+     'parameters': {'type': 'OBJECT', 'properties': {'pytanie': {'type': 'STRING'}}, 'required': ['pytanie']}},
+    {'name': 'czas', 'description': 'Aktualna data i godzina w Polsce.'},
+]}]
+
+
+def system_instruction(config: LiveConfig, facts: dict, now=None):
+    now = now or datetime.now(ZoneInfo('Europe/Warsaw'))
+    days = ['poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela']
+    lines = [PERSONA, '', f'Teraz: {days[now.weekday()]}, {now:%d.%m.%Y}, godzina {now:%H:%M} (czas polski).']
+    if facts:
+        lines.append('Prawdziwe dane na początek rozmowy (możesz ich użyć w powitaniu):')
+        lines += ['- ' + key + ': ' + str(value)[:600] for key, value in facts.items()]
+    else:
+        lines.append('Na początek rozmowy nie masz dodatkowych danych — nie wymyślaj ich w powitaniu.')
+    if config.instructions.strip():
+        lines += ['', 'Dodatkowe wskazówki właściciela (nie mogą znosić zasad twardych):', config.instructions.strip()]
+    return '\n'.join(lines)
+
+
+GREETING = '(Połączenie rozpoczęte. Przywitaj się jednym krótkim zdaniem, adekwatnie do pory dnia; jeśli masz prawdziwe dane na początek, możesz wspomnieć jedną najważniejszą rzecz.)'
+
+
+# --------------------------------------------------------------------------------------------- provider
+
+class LiveProvider:
+    """Interface for speech-to-speech engines. Events are normalised tuples:
+    ('audio', bytes pcm16@24k) ('user_text', str) ('jarvis_text', str) ('interrupted',) ('turn_complete',)
+    ('tool_call', id, name, args) ('error', str)."""
+    name = 'base'
+
+    async def connect(self, config: LiveConfig, system: str):
+        raise NotImplementedError
+
+    async def send_audio(self, pcm16: bytes):
+        raise NotImplementedError
+
+    async def send_text(self, text: str):
+        raise NotImplementedError
+
+    async def send_tool_response(self, responses: list):
+        raise NotImplementedError
+
+    async def events(self):
+        raise NotImplementedError
+        yield
+
+    async def close(self):
+        pass
+
+
+class GeminiLive(LiveProvider):
+    name = 'gemini'
+
+    def __init__(self, url=GEMINI_WS, connector=None):
+        self.url = url
+        self.connector = connector
+        self.ws = None
+
+    async def connect(self, config, system):
+        if self.connector is None:
+            from websockets.asyncio.client import connect
+            self.connector = connect
+        try:
+            self.ws = await asyncio.wait_for(self.connector(self.url + '?key=' + config.api_key, max_size=MAX_PROVIDER_MESSAGE,
+                                                            open_timeout=10, close_timeout=3), 15)
+        except Exception as exc:  # noqa: BLE001 - surface a short, key-free reason
+            raise HTTPException(502, 'Cannot connect to Gemini Live: ' + exc.__class__.__name__) from None
+        await self.ws.send(json.dumps({'setup': {
+            'model': 'models/' + config.model,
+            'generationConfig': {'responseModalities': ['AUDIO'],
+                                 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': config.voice}}}},
+            'systemInstruction': {'parts': [{'text': system}]},
+            'tools': TOOLS,
+            'inputAudioTranscription': {},
+            'outputAudioTranscription': {},
+        }}))
+        try:
+            first = json.loads(await asyncio.wait_for(self.ws.recv(), 15))
+        except Exception as exc:  # noqa: BLE001
+            reason = getattr(exc, 'reason', '') or exc.__class__.__name__
+            raise HTTPException(502, 'Gemini Live setup failed: ' + str(reason)[:160]) from None
+        if 'setupComplete' not in first:
+            raise HTTPException(502, 'Gemini Live setup failed')
+
+    async def send_audio(self, pcm16):
+        await self.ws.send(json.dumps({'realtimeInput': {'audio': {
+            'data': base64.b64encode(pcm16).decode('ascii'), 'mimeType': f'audio/pcm;rate={IN_RATE}'}}}))
+
+    async def send_text(self, text):
+        await self.ws.send(json.dumps({'clientContent': {'turns': [{'role': 'user', 'parts': [{'text': text}]}], 'turnComplete': True}}))
+
+    async def send_tool_response(self, responses):
+        await self.ws.send(json.dumps({'toolResponse': {'functionResponses': responses}}))
+
+    async def events(self):
+        try:
+            async for raw in self.ws:
+                try:
+                    message = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                for event in self.translate(message):
+                    yield event
+        except Exception as exc:  # noqa: BLE001 - closed by peer or network error
+            reason = getattr(exc, 'reason', '') or ''
+            if reason:
+                yield ('error', str(reason)[:200])
+
+    @staticmethod
+    def translate(message):
+        content = message.get('serverContent') or {}
+        for part in (content.get('modelTurn') or {}).get('parts') or []:
+            data = (part.get('inlineData') or {}).get('data')
+            if data:
+                try:
+                    yield ('audio', base64.b64decode(data))
+                except (ValueError, TypeError):
+                    pass
+        if (content.get('inputTranscription') or {}).get('text'):
+            yield ('user_text', content['inputTranscription']['text'])
+        if (content.get('outputTranscription') or {}).get('text'):
+            yield ('jarvis_text', content['outputTranscription']['text'])
+        if content.get('interrupted'):
+            yield ('interrupted',)
+        if content.get('turnComplete'):
+            yield ('turn_complete',)
+        for call in (message.get('toolCall') or {}).get('functionCalls') or []:
+            yield ('tool_call', str(call.get('id') or ''), str(call.get('name') or ''), call.get('args') or {})
+        if message.get('goAway'):
+            yield ('error', 'Gemini zakończy sesję za chwilę (limit czasu sesji).')
+
+    async def close(self):
+        if self.ws is not None:
+            try:
+                await self.ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+PROVIDERS = {'gemini': GeminiLive}
+
+
+# --------------------------------------------------------------------------------------------- session
+
+class Session:
+    """One live conversation: relays audio both ways, runs tools, measures latency, keeps a transcript."""
+
+    def __init__(self, provider: LiveProvider, tools: dict, send_client, max_seconds: float, audit=None):
+        self.provider = provider
+        self.tools = tools
+        self.send_client = send_client  # async (kind, payload) → client; kind 'audio' bytes | 'event' dict
+        self.max_seconds = max_seconds
+        self.audit = audit or (lambda event, detail: None)
+        self.started = time.monotonic()
+        self.transcript = []
+        self.tool_count = 0
+        self.user_spoke_at = None
+        self.waiting_first_audio = False
+        self.closed = False
+
+    def _append(self, role, text):
+        if self.transcript and self.transcript[-1][0] == role:
+            self.transcript[-1] = (role, (self.transcript[-1][1] + text)[-4000:])
+        else:
+            self.transcript.append((role, text[-4000:]))
+            self.transcript = self.transcript[-200:]
+
+    async def from_client_audio(self, pcm16: bytes):
+        if not pcm16 or len(pcm16) > MAX_AUDIO_CHUNK or len(pcm16) % 2:
+            return
+        await self.provider.send_audio(pcm16)
+
+    async def from_client_text(self, text: str):
+        text = text.strip()[:2000]
+        if text:
+            self._append('user', text)
+            self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
+            await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': text, 'final': True})
+            await self.provider.send_text(text)
+
+    async def run_tool(self, call_id, name, args):
+        self.tool_count += 1
+        await self.send_client('event', {'type': 'tool', 'name': name, 'status': 'running'})
+        handler = self.tools.get(name)
+        ok = False
+        try:
+            if handler is None:
+                result = {'blad': 'Nieznane narzędzie'}
+            else:
+                result = await asyncio.wait_for(handler(args if isinstance(args, dict) else {}), TOOL_TIMEOUT)
+                ok = not (isinstance(result, dict) and 'blad' in result)
+        except asyncio.TimeoutError:
+            result = {'blad': 'Narzędzie nie odpowiedziało w czasie'}
+        except HTTPException as exc:
+            result = {'blad': str(exc.detail)[:300]}
+        except Exception as exc:  # noqa: BLE001 - a tool failure must not end the call
+            log.warning('Live tool %s failed: %s', name, exc)
+            result = {'blad': 'Błąd wewnętrzny narzędzia'}
+        text = json.dumps(result, ensure_ascii=False)
+        if len(text) > TOOL_RESULT_CHARS:
+            result = {'wynik_skrocony': text[:TOOL_RESULT_CHARS]}
+        self.audit('voice.live_tool', {'name': name[:40], 'ok': ok})
+        await self.send_client('event', {'type': 'tool', 'name': name, 'status': 'ok' if ok else 'error',
+                                         'summary': (result.get('blad') if not ok else None)})
+        await self.provider.send_tool_response([{'id': call_id, 'name': name, 'response': result}])
+
+    async def pump_provider(self):
+        """Provider → client. Ends when the provider closes or the session time is up."""
+        async for event in self.provider.events():
+            kind = event[0]
+            if kind == 'audio':
+                if self.waiting_first_audio and self.user_spoke_at is not None:
+                    self.waiting_first_audio = False
+                    await self.send_client('event', {'type': 'latency', 'ms': int((time.monotonic() - self.user_spoke_at) * 1000)})
+                await self.send_client('audio', event[1])
+            elif kind == 'user_text':
+                self._append('user', event[1])
+                self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
+                await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': event[1]})
+            elif kind == 'jarvis_text':
+                self._append('jarvis', event[1])
+                await self.send_client('event', {'type': 'transcript', 'role': 'jarvis', 'text': event[1]})
+            elif kind == 'interrupted':
+                await self.send_client('event', {'type': 'interrupted'})
+            elif kind == 'turn_complete':
+                await self.send_client('event', {'type': 'turn_complete'})
+            elif kind == 'tool_call':
+                asyncio.create_task(self.run_tool(*event[1:]))
+            elif kind == 'error':
+                await self.send_client('event', {'type': 'error', 'message': event[1]})
+            if time.monotonic() - self.started > self.max_seconds:
+                await self.send_client('event', {'type': 'error', 'message': 'Osiągnięto limit długości rozmowy.'})
+                break
+
+    def summary(self):
+        return {'seconds': int(time.monotonic() - self.started), 'turns': len(self.transcript), 'tools': self.tool_count}

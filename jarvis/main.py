@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response, Request, Query, Path as FastAPIPath
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response, Request, Query, Path as FastAPIPath, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -26,7 +26,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .autologika import AUDITED_COMMIT, capabilities as autologika_capabilities
 from . import autologika as autologika_live
 from datetime import datetime
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer
+from zoneinfo import ZoneInfo
+import logging
+log=logging.getLogger("jarvis.main")
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -186,7 +189,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.19.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.20.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:
@@ -267,6 +270,7 @@ def create_app(db_path=None, api_key=None):
         gate.install(c)
         cameras.install(c)
         web_answer.install(c)
+        live_voice.install(c)
         c.execute('INSERT OR IGNORE INTO device_config VALUES(?,?,?,?)', ('voice', VoiceConfig().model_dump_json(), 0, time.time()))
         c.execute('PRAGMA user_version='+str(SCHEMA_VERSION))
         c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (Settings().model_dump_json(),))
@@ -365,7 +369,7 @@ def create_app(db_path=None, api_key=None):
 
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'version': '0.19.0', 'integration_mode': 'demo_with_optional_readonly', 'autologika_audit': AUDITED_COMMIT}
+        return {'status': 'ok', 'version': '0.20.0', 'integration_mode': 'demo_with_optional_readonly', 'autologika_audit': AUDITED_COMMIT}
 
     @app.get('/ready')
     @api.get('/ready')
@@ -1288,6 +1292,163 @@ def create_app(db_path=None, api_key=None):
                 raise HTTPException(404,'Device key missing')
             audit(c,'identity.device_key_revoked',{'id':str(ident)})
         return {'revoked':True}
+
+    # ---- Live voice conversation (Etap 1): browser ⇄ JARVIS ⇄ Gemini Live, tools run here ----
+    class LiveVoiceUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    @api.get('/config/live-voice',dependencies=[Depends(auth)])
+    def live_voice_read():
+        with db() as c: config,revision=live_voice.load(c)
+        return {'config':config.masked(),'revision':revision,'voices':list(live_voice.VOICES),'active':len(live_sessions)}
+
+    @api.put('/config/live-voice',dependencies=[Depends(auth)])
+    def live_voice_write(body:LiveVoiceUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            config,revision=live_voice.save(c,body.config,body.revision)
+            audit(c,'live_voice.config_changed',{'revision':revision,'enabled':config.enabled,'model':config.model,'voice':config.voice})
+        return {'config':config.masked(),'revision':revision}
+
+    live_sessions=set()
+    app.state.live_provider_factory=lambda config: live_voice.PROVIDERS[config.provider]()
+    LIVE_ACTIONS={'stan':'status','uruchom':'toggle','otworz':'open','zamknij':'close','stop':'stop'}
+
+    def live_tools(key):
+        async def brama(args):
+            action=LIVE_ACTIONS.get(str(args.get('akcja','')))
+            if action is None: return {'blad':'Nieznana akcja bramy'}
+            with db() as c: config,_=gate.load(c)
+            if config.driver=='disabled': return {'blad':'Sterowanie bramą jest wyłączone w ustawieniach'}
+            pending=gate_controller.pending.get(key)
+            try:
+                if args.get('potwierdzone') is True and pending is not None and pending[1]>=time.time():
+                    pending_action,token=pending[0].split(':',1)
+                    result=await run_gate(pending_action,'voice',confirm_key=key,confirm_token=token)
+                else:
+                    result=await run_gate(action,'voice',confirm_key=key)
+            except HTTPException as exc:
+                if exc.status_code==429: return {'blad':'Brama dostała polecenie przed chwilą, odczekaj kilka sekund'}
+                return {'blad':'Sterownik bramy: '+str(exc.detail)[:200]}
+            if result.get('status')=='confirmation_required':
+                return {'wymaga_potwierdzenia':result['prompt'],'uwaga':'Zapytaj właściciela; po „tak” wywołaj ponownie z potwierdzone=true w ciągu 10 sekund.'}
+            gate_state=result.get('gate',result)
+            return {'wykonano':result.get('action',action),'stan':gate_state.get('state_label'),'symulator':config.driver=='simulator',
+                    'wyslano_do_sterownika':bool(result.get('external_request_sent'))}
+        async def plan_dnia(args):
+            return {'tekst':(await today_reply())['reply']}
+        async def czesci(args):
+            return {'tekst':(await parts_reply())['reply']}
+        async def internet(args):
+            question=str(args.get('pytanie',''))[:500].strip()
+            if not question: return {'blad':'Brak pytania'}
+            with db() as c: config,_=web_answer.load(c)
+            try:
+                answer=await web_answer.ask(config,question,transport=getattr(app.state,'web_answer_transport',None))
+            except HTTPException as exc:
+                return {'blad':'Wyszukiwanie niedostępne: '+str(exc.detail)[:160]}
+            return {'odpowiedz':answer['speech'],'zrodla':[item['title'] for item in answer['sources']]}
+        async def czas(args):
+            now=datetime.now(ZoneInfo('Europe/Warsaw'))
+            return {'teraz':now.strftime('%d.%m.%Y %H:%M'),'dzien_tygodnia':['poniedziałek','wtorek','środa','czwartek','piątek','sobota','niedziela'][now.weekday()]}
+        return {'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas}
+
+    async def live_facts():
+        facts={}
+        with db() as c: config,_=gate.load(c)
+        if config.driver!='disabled':
+            facts['brama']=config.name+', stan: '+str(gate_controller.describe(config).get('state_label'))
+        if live_configured():
+            try:
+                facts['plan dnia (AutoLogika)']=(await asyncio.wait_for(today_reply(),4))['reply']
+            except Exception: pass  # noqa: BLE001 - the greeting must not wait for a slow workshop PC
+        return facts
+
+    def live_principal(websocket,token):
+        principal=resolve_identity(token)
+        if principal is None: return None,'Unauthorized'
+        if not principal.is_owner: return None,'Live conversation is available to the owner only'
+        if remote_access.is_remote(websocket.headers,remote_config):
+            refusal=remote_access.decide('/api/v1/voice/live',principal,remote_config)
+            if refusal is not None: return None,refusal[1]
+        return principal,None
+
+    @app.websocket('/api/v1/voice/live')
+    async def voice_live(websocket:WebSocket):
+        """Browser sends {type:auth,token} first, then binary PCM16 16 kHz frames and JSON {type:text|stop}."""
+        origin=websocket.headers.get('origin')
+        host=websocket.headers.get('host','')
+        await websocket.accept()
+        async def refuse(code,text):
+            await websocket.send_json({'type':'error','code':code,'message':text})
+            await websocket.close(code=4400 if code!='unauthorized' else 4401)
+        if origin and origin.split('://',1)[-1]!=host:
+            return await refuse('origin','Cross-origin connection refused')
+        try:
+            first=await asyncio.wait_for(websocket.receive_json(),5)
+        except Exception:
+            return await refuse('unauthorized','Send {"type":"auth","token":...} first')
+        token=first.get('token') if isinstance(first,dict) and first.get('type')=='auth' else None
+        principal,reason=await run_in_threadpool(live_principal,websocket,token if isinstance(token,str) else None)
+        if principal is None:
+            await run_in_threadpool(record_denial,'anonymous','WS','voice/live',401)
+            return await refuse('unauthorized',reason)
+        with db() as c: config,_=live_voice.load(c)
+        if not config.enabled or not config.api_key:
+            return await refuse('not_configured','Rozmowa na żywo nie jest skonfigurowana (Ustawienia → Głos → Rozmowa na żywo).')
+        if len(live_sessions)>=2:
+            return await refuse('busy','Trwają już dwie rozmowy na żywo.')
+        session_id=str(uuid.uuid4())
+        live_sessions.add(session_id)
+        provider=app.state.live_provider_factory(config)
+        send_lock=asyncio.Lock()
+        async def send_client(kind,payload):
+            async with send_lock:
+                if kind=='audio': await websocket.send_bytes(payload)
+                else: await websocket.send_json(payload)
+        def log_event(event,detail):
+            with db() as c: audit(c,event,detail)
+        session=None
+        try:
+            facts=await live_facts()
+            await provider.connect(config,live_voice.system_instruction(config,facts))
+            session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,config.max_minutes*60,audit=lambda e,d: log_event(e,d))
+            await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
+            await provider.send_text(live_voice.GREETING)
+            await run_in_threadpool(log_event,'voice.live_started',{'session':session_id,'model':config.model})
+            async def reader():
+                while True:
+                    message=await websocket.receive()
+                    if message['type']=='websocket.disconnect': return
+                    if message.get('bytes') is not None:
+                        await session.from_client_audio(message['bytes'])
+                    elif message.get('text'):
+                        try: data=json.loads(message['text'])
+                        except ValueError: continue
+                        if not isinstance(data,dict): continue
+                        if data.get('type')=='stop': return
+                        if data.get('type')=='text' and isinstance(data.get('text'),str): await session.from_client_text(data['text'])
+            tasks=[asyncio.create_task(reader()),asyncio.create_task(session.pump_provider())]
+            done,pending_tasks=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+            for task in pending_tasks: task.cancel()
+            for task in done:
+                if task.exception() and not isinstance(task.exception(),(WebSocketDisconnect,RuntimeError)):
+                    log.warning('Live session task failed: %s',task.exception())
+        except HTTPException as exc:
+            try: await send_client('event',{'type':'error','code':'provider','message':str(exc.detail)})
+            except Exception: pass  # noqa: BLE001
+        except WebSocketDisconnect:
+            pass
+        finally:
+            live_sessions.discard(session_id)
+            await provider.close()
+            summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
+            await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,**summary})
+            try:
+                await websocket.send_json({'type':'ended',**summary})
+                await websocket.close()
+            except Exception: pass  # noqa: BLE001 - client already gone
 
     async def parts_reply():
         """Parts from the live read-only AutoLogika API when connected, otherwise from the snapshot."""

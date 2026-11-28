@@ -1,0 +1,24 @@
+.live-panel { margin-bottom: 20px; }
+.live-stage { display: grid; justify-items: center; gap: 10px; padding: 18px 0 8px; }
+.live-orb { --mic: 0; width: 112px; height: 112px; border-radius: 50%; border: 1px solid rgba(103, 232, 249, .5); cursor: pointer;
+  background: radial-gradient(circle at 50% 40%, rgba(103, 232, 249, .35), rgba(14, 40, 56, .9) 70%); color: #e6fbff;
+  display: grid; place-items: center; transition: transform .15s ease, box-shadow .2s ease;
+  box-shadow: 0 0 0 calc(var(--mic) * 18px) rgba(103, 232, 249, .12), 0 0 28px rgba(103, 232, 249, .25); }
+.live-orb svg { width: 38px; height: 38px; }
+.live-orb:hover { transform: scale(1.03); }
+.live-orb:focus-visible { outline: 2px solid #67e8f9; outline-offset: 4px; }
+.live-orb.is-live { border-color: rgba(248, 113, 113, .6); }
+.live-orb.is-talking { animation: live-pulse 1.1s ease-in-out infinite; }
+@keyframes live-pulse { 50% { box-shadow: 0 0 0 14px rgba(103, 232, 249, .10), 0 0 40px rgba(103, 232, 249, .45); } }
+@media (prefers-reduced-motion: reduce) { .live-orb.is-talking { animation: none; } }
+.live-status { margin: 0; font-size: 15px; }
+.live-meta { margin: 0; font-size: 12px; color: var(--muted, #9fb3c8); }
+.live-tools { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 6px 0 10px; }
+.live-tools li { font-size: 12px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); }
+.live-tools li.is-ok { border-color: rgba(74, 222, 128, .5); }
+.live-tools li.is-error { border-color: rgba(248, 113, 113, .6); color: #fca5a5; }
+.live-transcript { max-height: 320px; overflow-y: auto; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: #0b131b; }
+.live-line { margin: 0; font-size: 14px; line-height: 1.55; }
+.live-line span { display: inline-block; min-width: 54px; margin-right: 8px; font-size: 12px; color: var(--muted, #9fb3c8); }
+.live-line.is-jarvis span { color: #67e8f9; }
+.live-type { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 10px; }

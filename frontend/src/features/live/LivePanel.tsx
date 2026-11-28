@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react'
+import { Mic, PhoneOff, Send, Sparkles } from 'lucide-react'
+import { BrowserLiveAudio } from './liveAudio'
+import type { LiveAudioEngine } from './liveAudio'
+import './live.css'
+
+type Phase = 'idle' | 'connecting' | 'live' | 'ended' | 'error'
+interface Line { role: 'user' | 'jarvis'; text: string }
+interface Tool { id: number; name: string; status: 'running' | 'ok' | 'error'; summary?: string | null }
+
+const TOOL_NAMES: Record<string, string> = { brama: 'Brama', plan_dnia: 'Plan dnia', czesci_do_zamowienia: 'Części', pytanie_z_internetu: 'Internet', czas: 'Czas' }
+const ERRORS: Record<string, string> = {
+  not_configured: 'Rozmowa na żywo nie jest jeszcze skonfigurowana — wpisz klucz Google AI Studio w Ustawienia → Głos.',
+  unauthorized: 'Brak dostępu do rozmowy na żywo (tylko właściciel; z zewnątrz — konto z 2FA).',
+  busy: 'Trwają już dwie rozmowy na żywo. Zakończ jedną z nich.',
+  origin: 'Połączenie odrzucone (inny adres strony).',
+}
+
+export function liveUrl(location: Location = window.location) {
+  return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/v1/voice/live'
+}
+
+/** Live voice conversation with JARVIS: speak naturally, interrupt at any time, JARVIS uses its tools. */
+export function LivePanel({ credential, engineFactory = () => new BrowserLiveAudio(), socketFactory = (url: string) => new WebSocket(url) }:
+  { credential: string; engineFactory?: () => LiveAudioEngine; socketFactory?: (url: string) => WebSocket }) {
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [lines, setLines] = useState<Line[]>([])
+  const [tools, setTools] = useState<Tool[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [latency, setLatency] = useState<number | null>(null)
+  const [mic, setMic] = useState(0)
+  const [talking, setTalking] = useState(false)
+  const [info, setInfo] = useState<string>('')
+  const [typed, setTyped] = useState('')
+  const socket = useRef<WebSocket | null>(null)
+  const engine = useRef<LiveAudioEngine | null>(null)
+  const toolId = useRef(0)
+  const listEnd = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => () => { void stop() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { listEnd.current?.scrollIntoView?.({ block: 'end' }) }, [lines])
+  useEffect(() => {
+    if (phase !== 'live') return
+    const timer = window.setInterval(() => setTalking(Boolean(engine.current?.speaking())), 150)
+    return () => window.clearInterval(timer)
+  }, [phase])
+
+  function add(role: Line['role'], text: string, fresh = false) {
+    setLines(current => {
+      const last = current.at(-1)
+      if (!fresh && last && last.role === role) return [...current.slice(0, -1), { role, text: (last.text + text).slice(-4000) }]
+      return [...current, { role, text }].slice(-200)
+    })
+  }
+
+  async function start() {
+    setError(null); setLines([]); setTools([]); setLatency(null); setInfo(''); setPhase('connecting')
+    const audio = engineFactory()
+    engine.current = audio
+    let ws: WebSocket
+    try { ws = socketFactory(liveUrl()) } catch { setPhase('error'); setError('Nie można połączyć się z JARVIS-em.'); return }
+    ws.binaryType = 'arraybuffer'
+    socket.current = ws
+    let breakTurn = true
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: credential }))
+    ws.onmessage = event => {
+      if (event.data instanceof ArrayBuffer) { engine.current?.play(event.data); return }
+      let data: Record<string, unknown>
+      try { data = JSON.parse(String(event.data)) } catch { return }
+      switch (data.type) {
+        case 'ready':
+          setInfo(`${String(data.model)} · głos ${String(data.voice)}`)
+          audio.start(pcm => { if (ws.readyState === WebSocket.OPEN) ws.send(pcm) }, setMic)
+            .then(() => setPhase('live'))
+            .catch(() => { setError('Brak dostępu do mikrofonu — zezwól w przeglądarce i spróbuj ponownie.'); void stop('error') })
+          break
+        case 'transcript':
+          add(data.role === 'user' ? 'user' : 'jarvis', String(data.text ?? ''), breakTurn || data.final === true); breakTurn = false
+          break
+        case 'turn_complete': breakTurn = true; break
+        case 'interrupted': engine.current?.flush(); breakTurn = true; break
+        case 'latency': setLatency(Number(data.ms)); break
+        case 'tool': {
+          const name = String(data.name ?? '')
+          if (data.status === 'running') setTools(current => [...current, { id: ++toolId.current, name, status: 'running' as const }].slice(-12))
+          else setTools(current => { const index = current.map(t => t.name === name && t.status === 'running').lastIndexOf(true); if (index < 0) return current
+            const next = [...current]; next[index] = { ...next[index], status: data.status === 'ok' ? 'ok' : 'error', summary: typeof data.summary === 'string' ? data.summary : null }; return next })
+          break
+        }
+        case 'error':
+          setError(ERRORS[String(data.code)] ?? String(data.message ?? 'Błąd rozmowy.'))
+          if (data.code) void stop('error')
+          break
+        case 'ended': void stop('ended'); break
+      }
+    }
+    ws.onclose = () => { if (socket.current === ws) void stop('ended') }
+    ws.onerror = () => setError(current => current ?? 'Połączenie z JARVIS-em zostało przerwane.')
+  }
+
+  async function stop(next: Phase = 'ended') {
+    const ws = socket.current, audio = engine.current
+    socket.current = null; engine.current = null
+    if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send(JSON.stringify({ type: 'stop' })) } catch { /* ignore */ } ws.close() }
+    await audio?.stop()
+    setMic(0); setTalking(false)
+    setPhase(current => (current === 'idle' && !ws ? current : current === 'error' && next === 'ended' ? current : next))
+  }
+
+  function sendTyped() {
+    const text = typed.trim()
+    if (!text || socket.current?.readyState !== WebSocket.OPEN) return
+    socket.current.send(JSON.stringify({ type: 'text', text })); setTyped('')
+  }
+
+  const live = phase === 'live'
+  return <section className="panel live-panel" aria-labelledby="live-title">
+    <h2 className="panel-heading" id="live-title"><Sparkles aria-hidden="true" />Rozmowa z JARVIS-em</h2>
+    <p className="panel-description">Mów normalnie, możesz przerwać mu w pół zdania. JARVIS sam sprawdza bramę, plan dnia, części i internet.</p>
+    <div className="live-stage">
+      <button type="button" className={'live-orb' + (live ? ' is-live' : '') + (talking ? ' is-talking' : '')} style={{ ['--mic' as string]: String(mic) }}
+        disabled={phase === 'connecting'} onClick={() => { if (live || phase === 'connecting') void stop(); else void start() }}
+        aria-label={live ? 'Zakończ rozmowę' : 'Rozpocznij rozmowę'}>
+        {live ? <PhoneOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+      </button>
+      <p className="live-status" role="status">{phase === 'connecting' ? 'Łączę…' : live ? (talking ? 'JARVIS mówi — możesz przerwać' : 'Słucham…') : phase === 'ended' ? 'Rozmowa zakończona.' : 'Kliknij, aby porozmawiać'}</p>
+      {(info || latency !== null) && <p className="live-meta">{info}{latency !== null ? ` · odpowiedź po ${(latency / 1000).toFixed(1)} s` : ''}</p>}
+    </div>
+    {tools.length > 0 && <ul className="live-tools" aria-label="Działania JARVIS-a">{tools.map(tool => <li key={tool.id} className={'is-' + tool.status}>
+      {TOOL_NAMES[tool.name] ?? tool.name}{tool.status === 'running' ? ' …' : tool.status === 'ok' ? ' ✓' : ' ✗'}{tool.summary ? ` — ${tool.summary}` : ''}</li>)}</ul>}
+    {lines.length > 0 && <div className="live-transcript" aria-live="polite">{lines.map((line, index) => <p key={index} className={'live-line is-' + line.role}>
+      <span>{line.role === 'user' ? 'Ty' : 'JARVIS'}</span>{line.text}</p>)}<div ref={listEnd} /></div>}
+    {live && <div className="live-type"><input aria-label="Napisz do JARVIS-a" value={typed} maxLength={2000} placeholder="…albo napisz" onChange={event => setTyped(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter') sendTyped() }} /><button type="button" className="button subtle" aria-label="Wyślij" onClick={sendTyped}><Send aria-hidden="true" /></button></div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </section>
+}
