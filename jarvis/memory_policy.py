@@ -54,7 +54,7 @@ def refuses_memory(text):
 
 def save_note(c,text,source,category='manual'):
     # Sources are chosen by trusted owner endpoints, never supplied by a model or caller.
-    if source not in ('owner_manual','owner_chat'):raise ValueError('Unsupported personal source')
+    if source not in ('owner_manual','owner_chat','owner_voice'):raise ValueError('Unsupported personal source')
     if not text.strip():raise HTTPException(422,'Memory text is blank')
     if not policy(c)[1].enabled or refuses_memory(text):
         raise HTTPException(409,'Memory recording is disabled for this request')

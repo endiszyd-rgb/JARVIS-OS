@@ -406,11 +406,11 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 
 #### M7.3 — Głosówki, STT/TTS, streaming, interruption i mierzenie opóźnienia.
 - **Status:** IN_PROGRESS
-- **Rozpoczęto / aktualizacja UTC:** 2026-11-28
+- **Rozpoczęto / aktualizacja UTC:** 2026-11-28 / 2026-11-29
 - **Kryterium akceptacji:** działająca, udokumentowana implementacja lub potwierdzony audyt; testy adekwatne do zadania.
-- **Wykonano / dowody (pliki, commit):** 0.20.0 na polecenie właściciela (specyfikacja asystenta telefonicznego, Etap 1): rozmowa na żywo przeglądarka ⇄ JARVIS ⇄ Gemini Live (`jarvis/live_voice.py`, `WS /api/v1/voice/live`, `frontend/src/features/live/`), strumień PCM w obie strony, przerywanie (barge-in), transkrypcja, pomiar czasu do pierwszego dźwięku, narzędzia JARVIS-a. Opis: `docs/ROZMOWA-NA-ZYWO.md`.
-- **Testy (komenda, wynik):** 2026-11-28 pytest `tests/test_live_voice.py` (atrapa dostawcy + klient Gemini na lokalnym serwerze WebSocket) PASS; vitest `frontend/src/features/live` PASS; Chrome z fałszywym mikrofonem: pełny tor z atrapą dostawcy PASS. Prawdziwy klucz Google/Gemini Live NOT_RUN.
-- **Blokady / dalsze kroki:** test właściciela z kluczem Google; Etap 2 (pamięć), Etap 3 (Twilio, M7.4).
+- **Wykonano / dowody (pliki, commit):** 0.20.0 na polecenie właściciela (specyfikacja asystenta telefonicznego, Etap 1): rozmowa na żywo przeglądarka ⇄ JARVIS ⇄ Gemini Live (`jarvis/live_voice.py`, `WS /api/v1/voice/live`, `frontend/src/features/live/`), strumień PCM w obie strony, przerywanie (barge-in), transkrypcja, pomiar czasu do pierwszego dźwięku, narzędzia JARVIS-a. 0.21.0 (Etap 2): pamięć rozmów — notatka po rozmowie (`jarvis/live_memory.py`, tabele `live_calls`/`owner_tasks`, schemat 16), zadania właściciela, narzędzia pamięci/zleceń AutoLogiki (odczyt)/stanu systemu, kontekst ostatnich rozmów na start, kompresja kontekstu i wznawianie sesji Gemini po `goAway`; panel Historia rozmów i Zadania (`frontend/src/features/live/LiveMemory.tsx`). Opis: `docs/ROZMOWA-NA-ZYWO.md`.
+- **Testy (komenda, wynik):** 2026-11-28 pytest `tests/test_live_voice.py` (atrapa dostawcy + klient Gemini na lokalnym serwerze WebSocket) PASS; vitest `frontend/src/features/live` PASS; Chrome z fałszywym mikrofonem: pełny tor z atrapą dostawcy PASS. 2026-11-29 pytest pełny 1071 PASS / 76 skip (w tym `tests/test_live_memory.py`: narzędzia w rozmowie, zapis i podsumowanie, migracja 15→16, wznowienie po `goAway` na lokalnym serwerze WebSocket); vitest 199 PASS; Chrome 1280/390 px: rozmowa → zadanie i pamięć → notatka w historii → kontekst w kolejnej rozmowie, z atrapą dostawcy i atrapą API podsumowań PASS. Prawdziwy klucz Google (Live, podsumowania, wznawianie) NOT_RUN.
+- **Blokady / dalsze kroki:** test właściciela z kluczem Google; Etap 3 (Twilio, M7.4), Etap 4 (terminarz AutoLogiki).
 
 #### M7.4 — Połączenia przychodzące/wychodzące tylko gdy konto i dokumentacja potwierdzą możliwość; fallback tekstowy.
 - **Status:** TODO

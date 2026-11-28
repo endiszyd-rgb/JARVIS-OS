@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -150,7 +150,7 @@ class Retention(Strict):
     dry_run: bool = True
 
 
-SCHEMA_VERSION = 15  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers
+SCHEMA_VERSION = 16  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks
 
 
 class VoiceCommand(Strict):
@@ -189,7 +189,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.20.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.21.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:
@@ -271,6 +271,7 @@ def create_app(db_path=None, api_key=None):
         cameras.install(c)
         web_answer.install(c)
         live_voice.install(c)
+        live_memory.install(c)
         c.execute('INSERT OR IGNORE INTO device_config VALUES(?,?,?,?)', ('voice', VoiceConfig().model_dump_json(), 0, time.time()))
         c.execute('PRAGMA user_version='+str(SCHEMA_VERSION))
         c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (Settings().model_dump_json(),))
@@ -1311,6 +1312,72 @@ def create_app(db_path=None, api_key=None):
             audit(c,'live_voice.config_changed',{'revision':revision,'enabled':config.enabled,'model':config.model,'voice':config.voice})
         return {'config':config.masked(),'revision':revision}
 
+    def store_auto(call_id,error):
+        with db() as c: live_memory.store_note(c,call_id,None,error)
+
+    class TaskCreate(Strict):
+        text:str=Field(min_length=2,max_length=300)
+        due:str=Field(default='',max_length=10)
+
+    class TaskPatch(Strict):
+        status:Literal['open','done']|None=None
+        text:str|None=Field(default=None,min_length=2,max_length=300)
+        due:str|None=Field(default=None,max_length=10)
+
+    @api.get('/voice/calls',dependencies=[Depends(auth)])
+    def call_list(limit:int=Query(30,ge=1,le=100),offset:int=Query(0,ge=0,le=100000)):
+        with db() as c:
+            return {'calls':live_memory.list_calls(c,limit,offset),'total':c.execute('SELECT COUNT(*) FROM live_calls').fetchone()[0]}
+
+    @api.get('/voice/calls/{call_id}',dependencies=[Depends(auth)])
+    def call_detail(call_id:str=FastAPIPath(max_length=64)):
+        with db() as c: data=live_memory.get_call(c,call_id)
+        if data is None: raise HTTPException(404,'Nie ma takiej rozmowy')
+        return data
+
+    @api.delete('/voice/calls/{call_id}',dependencies=[Depends(auth)])
+    def call_delete(call_id:str=FastAPIPath(max_length=64)):
+        with db() as c:
+            if not c.execute('DELETE FROM live_calls WHERE id=?',(call_id,)).rowcount: raise HTTPException(404,'Nie ma takiej rozmowy')
+            audit(c,'voice.call_deleted',{'id':call_id})
+        return {'deleted':call_id}
+
+    @api.post('/voice/calls/{call_id}/summarize',dependencies=[Depends(auth)])
+    async def call_resummarize(call_id:str=FastAPIPath(max_length=64)):
+        with db() as c:
+            data=live_memory.get_call(c,call_id); config,_=live_voice.load(c)
+        if data is None: raise HTTPException(404,'Nie ma takiej rozmowy')
+        if not data['transcript']: raise HTTPException(409,'Ta rozmowa nie ma zapisanej transkrypcji')
+        await summarize_call(call_id,config,[tuple(x) for x in data['transcript']],data['tools'])
+        with db() as c: return live_memory.get_call(c,call_id)
+
+    @api.get('/tasks',dependencies=[Depends(auth)])
+    def task_list(status:Literal['open','done','all']='open'):
+        with db() as c: return {'tasks':live_memory.list_tasks(c,status)}
+
+    @api.post('/tasks',dependencies=[Depends(auth)],status_code=201)
+    def task_create(body:TaskCreate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            task,created=live_memory.add_task(c,body.text,body.due,'panel')
+            if created: audit(c,'task.created',{'id':task['id'],'source':'panel'})
+        return {'task':task,'created':created}
+
+    @api.patch('/tasks/{task_id}',dependencies=[Depends(auth)])
+    def task_update(body:TaskPatch,task_id:str=FastAPIPath(max_length=64)):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            task=live_memory.update_task(c,task_id,status=body.status,text=body.text,due=body.due)
+            audit(c,'task.updated',{'id':task_id,'status':task['status']})
+        return {'task':task}
+
+    @api.delete('/tasks/{task_id}',dependencies=[Depends(auth)])
+    def task_delete(task_id:str=FastAPIPath(max_length=64)):
+        with db() as c:
+            if not c.execute('DELETE FROM owner_tasks WHERE id=?',(task_id,)).rowcount: raise HTTPException(404,'Nie ma takiego zadania')
+            audit(c,'task.deleted',{'id':task_id})
+        return {'deleted':task_id}
+
     live_sessions=set()
     app.state.live_provider_factory=lambda config: live_voice.PROVIDERS[config.provider]()
     LIVE_ACTIONS={'stan':'status','uruchom':'toggle','otworz':'open','zamknij':'close','stop':'stop'}
@@ -1352,7 +1419,157 @@ def create_app(db_path=None, api_key=None):
         async def czas(args):
             now=datetime.now(ZoneInfo('Europe/Warsaw'))
             return {'teraz':now.strftime('%d.%m.%Y %H:%M'),'dzien_tygodnia':['poniedziałek','wtorek','środa','czwartek','piątek','sobota','niedziela'][now.weekday()]}
-        return {'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas}
+        async def zapamietaj(args):
+            text=' '.join(str(args.get('tekst','')).split())[:1000]
+            if len(text)<3: return {'blad':'Brak treści do zapamiętania'}
+            def save():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if c.execute('SELECT 1 FROM memory WHERE lower(text)=lower(?)',(text,)).fetchone():
+                        return {'juz_zapisane':text}
+                    ident=memory_policy.save_note(c,text,'owner_voice')
+                    audit(c,'memory.created',{'id':ident,'source':'owner_voice'})
+                    return {'zapisano':text}
+            try: return await run_in_threadpool(save)
+            except HTTPException as exc:
+                return {'blad':'Pamięć wyłączona albo treść odrzucona (np. hasło)' if exc.status_code==409 else str(exc.detail)[:160]}
+        async def szukaj_w_pamieci(args):
+            query=str(args.get('zapytanie',''))[:300].strip()
+            if not query: return {'blad':'Brak zapytania'}
+            def find():
+                notes=[r['text'][:300] for r in memories_search.lexical(query,5)]
+                with db() as c:
+                    calls=live_memory.search_calls(c,query,4)
+                    tasks=[t['text'] for t in live_memory.find_open_task(c,query)][:5]
+                return notes,calls,tasks
+            notes,calls,tasks=await run_in_threadpool(find)
+            if not (notes or calls or tasks): return {'nic_nie_znaleziono':query}
+            return {k:v for k,v in {'notatki':notes,'rozmowy':calls,'zadania':tasks}.items() if v}
+        async def znajdz_zlecenie(args):
+            phrase=str(args.get('fraza',''))[:120].strip()
+            words=live_memory.terms(phrase)
+            if not words: return {'blad':'Podaj numer rejestracyjny, markę, model albo klienta'}
+            if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'}
+            try: orders=(await live_adapter().read())['data']
+            except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
+            plate_query=re.sub(r'[^a-z0-9]','',live_memory.fold(phrase))
+            found=[]
+            for row in orders:
+                text=' '.join(str(row.get(k) or '') for k in ('plate','make','model','customer','title'))
+                score=live_memory.matches(text,words)
+                plate=re.sub(r'[^a-z0-9]','',live_memory.fold(row.get('plate') or ''))
+                if plate and len(plate_query)>=4 and plate_query in plate: score+=3
+                if score: found.append((score,row))
+            found.sort(key=lambda item:-item[0])
+            best=found[0][0] if found else 0
+            hits=[autologika_live._summary(row) for score,row in found if score==best][:6]
+            if not hits: return {'nie_znaleziono':phrase,'uwaga':'Lista obejmuje tylko otwarte zlecenia (bez wydanych), maks. 100.'}
+            return {'zlecenia':[{k:v for k,v in {'id':h['id'],'auto':' '.join(str(h.get(x)) for x in ('make','model') if h.get(x)),
+                                 'rejestracja':h.get('plate'),'klient':h.get('customer'),'opis':h.get('title'),'status':h['status_label'],
+                                 'termin':h.get('due_at')}.items() if v} for h in hits],
+                    **({'uwaga':'Pasuje kilka — zapytaj, o które chodzi.'} if len(hits)>1 else {})}
+        async def szczegoly_zlecenia(args):
+            ident=args.get('id')
+            if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
+            if type(ident) is not int or ident<=0: return {'blad':'Podaj numer zlecenia'}
+            if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
+            try: data=(await live_adapter().read(ident))['data']
+            except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
+            def short(value):
+                if isinstance(value,dict): return {k:short(v) for k,v in list(value.items())[:20] if v not in (None,'',[],{})}
+                if isinstance(value,list): return [short(v) for v in value[:10]]
+                return value[:300] if isinstance(value,str) else value
+            order=autologika_live._summary(data['order'])
+            return {'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
+                    'czesci':[{k:p.get(k) for k in ('name','part_no','qty','status','supplier','expected_at') if p.get(k) not in (None,'')} for p in data['parts'][:15]],
+                    'platnosci':[short({k:v for k,v in p.items() if k!='order_id'}) for p in data['payments'][:10]]}
+        async def dodaj_zadanie(args):
+            def add():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    task,created=live_memory.add_task(c,args.get('tresc',''),str(args.get('termin') or ''),'voice',key.split(':',1)[-1])
+                    if created: audit(c,'task.created',{'id':task['id'],'source':'voice'})
+                    return task,created
+            try: task,created=await run_in_threadpool(add)
+            except HTTPException as exc: return {'blad':str(exc.detail)[:160]}
+            return {'dodano' if created else 'juz_jest':task['text'],**({'termin':task['due']} if task['due'] else {})}
+        async def lista_zadan(args):
+            def read():
+                with db() as c: return live_memory.list_tasks(c,'open',30)
+            tasks=await run_in_threadpool(read)
+            return {'zadania':live_memory.tasks_for_voice(tasks)} if tasks else {'zadania':[],'uwaga':'Brak otwartych zadań'}
+        async def zakoncz_zadanie(args):
+            def close():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    tasks=live_memory.list_tasks(c,'open',30)
+                    number=args.get('nr')
+                    if isinstance(number,float) and number.is_integer(): number=int(number)
+                    if type(number) is int and 1<=number<=len(tasks): chosen=[tasks[number-1]]
+                    else: chosen=live_memory.find_open_task(c,str(args.get('opis','')))
+                    if not chosen: return {'blad':'Nie znalazłem takiego otwartego zadania'}
+                    if len(chosen)>1: return {'kilka_pasuje':[t['text'] for t in chosen[:5]],'uwaga':'Zapytaj, które.'}
+                    task=live_memory.update_task(c,chosen[0]['id'],status='done')
+                    audit(c,'task.done',{'id':task['id'],'source':'voice'})
+                    return {'wykonane':task['text']}
+            return await run_in_threadpool(close)
+        async def stan_systemu(args):
+            with db() as c:
+                gate_config,_=gate.load(c); camera_config,_=cameras.load(c); answer_config,_=web_answer.load(c); live_config,_=live_voice.load(c)
+                open_tasks=c.execute("SELECT COUNT(*) FROM owner_tasks WHERE status='open'").fetchone()[0]
+                notes=c.execute('SELECT COUNT(*) FROM memory').fetchone()[0]
+            driver={'disabled':'wyłączona','simulator':'symulator (bez prawdziwej bramy)'}.get(gate_config.driver,'sterownik '+gate_config.driver)
+            state={'brama':driver if gate_config.driver=='disabled' else f"{driver}, stan: {gate_controller.describe(gate_config).get('state_label')}",
+                   'autologika':'połączona' if live_configured() else 'nieskonfigurowana',
+                   'kamery':f"{sum(1 for x in camera_config.cameras if x.enabled)} włączonych" if camera_config.enabled else 'wyłączone',
+                   'wyszukiwanie_w_internecie':answer_config.provider if answer_config.enabled and answer_config.key() else 'nieskonfigurowane',
+                   'pamiec':f'{notes} notatek, {open_tasks} otwartych zadań, zapis rozmów '+('włączony' if live_config.remember_calls else 'wyłączony'),
+                   'rozmowy_na_zywo':len(live_sessions)}
+            if camera_config.enabled and camera_config.mode=='builtin':
+                runtime=camera_runtime.status(); state['serwer_kamer']='działa' if runtime['running'] else ('błąd: '+str(runtime['error'] or 'nie działa'))
+            if live_configured():
+                try:
+                    await asyncio.wait_for(live_adapter().read(),5); state['autologika']='połączona, odpowiada'
+                except Exception: state['autologika']='skonfigurowana, ale nie odpowiada'  # noqa: BLE001
+            return state
+        return {'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
+                'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,
+                'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu}
+
+    def live_memory_context(config):
+        with db() as c:
+            notes=[r[0] for r in c.execute('SELECT text FROM memory ORDER BY created DESC LIMIT 15')]
+            calls=live_memory.context_lines(c,config.context_calls) if config.remember_calls else []
+            tasks=[t['text']+(f" (termin {t['due']})" if t['due'] else '') for t in live_memory.list_tasks(c,'open',15)]
+        return {'notatki':notes,'rozmowy':calls,'zadania':tasks}
+
+    summary_jobs=set()
+    app.state.live_summary_transport=None
+
+    async def summarize_call(call_id,config,transcript,tools):
+        try:
+            if not transcript: raise HTTPException(422,'Brak transkrypcji do podsumowania')
+            note=await live_memory.summarize(config.api_key,config.summary_model,transcript,tools,transport=app.state.live_summary_transport)
+            error=''
+        except HTTPException as exc:
+            note,error=None,str(exc.detail)
+        except Exception as exc:  # noqa: BLE001 - the call record must stay even when the summary fails
+            log.warning('Call summary failed: %s',exc); note,error=None,'Błąd podsumowania'
+        def store():
+            with db() as c:
+                live_memory.store_note(c,call_id,note,error)
+                audit(c,'voice.call_summarized',{'id':call_id,'source':'model' if note else 'auto'})
+        await run_in_threadpool(store)
+
+    def save_call(session_id,principal_name,config,session):
+        transcript=[tuple(item) for item in session.transcript]
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            live_memory.purge(c,config.retention_days)
+            live_memory.record_call(c,call_id=session_id,channel='glos',caller=principal_name,started=session.started_at,ended=time.time(),
+                                    transcript=transcript,tools=session.tool_log,keep_transcript=config.keep_transcripts)
+            audit(c,'voice.call_saved',{'id':session_id,'turns':len(transcript),'tools':len(session.tool_log)})
+        return transcript
 
     async def live_facts():
         facts={}
@@ -1412,7 +1629,8 @@ def create_app(db_path=None, api_key=None):
         session=None
         try:
             facts=await live_facts()
-            await provider.connect(config,live_voice.system_instruction(config,facts))
+            memory=await run_in_threadpool(live_memory_context,config)
+            await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory))
             session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,config.max_minutes*60,audit=lambda e,d: log_event(e,d))
             await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
             await provider.send_text(live_voice.GREETING)
@@ -1445,6 +1663,17 @@ def create_app(db_path=None, api_key=None):
             await provider.close()
             summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
             await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,**summary})
+            if session is not None and config.remember_calls and (session.transcript or session.tool_log):
+                try:
+                    transcript=await run_in_threadpool(save_call,session_id,principal.username or 'właściciel (klucz)',config,session)
+                    summary['call_id']=session_id
+                    if config.summaries:
+                        job=asyncio.create_task(summarize_call(session_id,config,transcript,list(session.tool_log)))
+                        summary_jobs.add(job); job.add_done_callback(summary_jobs.discard)
+                    else:
+                        await run_in_threadpool(lambda: store_auto(session_id,'Podsumowania wyłączone'))
+                except Exception as exc:  # noqa: BLE001 - saving must never break closing the socket
+                    log.warning('Saving the live call failed: %s',exc)
             try:
                 await websocket.send_json({'type':'ended',**summary})
                 await websocket.close()

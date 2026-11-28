@@ -269,7 +269,9 @@ def test_gemini_live_protocol_against_a_local_websocket_server():
     assert setup['model'] == 'models/gemini-3.8-live'
     assert setup['generationConfig'] == {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Orus'}}}}
     assert setup['systemInstruction'] == {'parts': [{'text': 'SYSTEM'}]} and setup['inputAudioTranscription'] == {} and setup['outputAudioTranscription'] == {}
-    assert [f['name'] for f in setup['tools'][0]['functionDeclarations']] == ['brama', 'plan_dnia', 'czesci_do_zamowienia', 'pytanie_z_internetu', 'czas']
+    assert [f['name'] for f in setup['tools'][0]['functionDeclarations']] == ['brama', 'plan_dnia', 'czesci_do_zamowienia', 'pytanie_z_internetu', 'czas',
+        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu']
+    assert setup['contextWindowCompression'] == {'slidingWindow': {}} and setup['sessionResumption'] == {}
     assert seen['audio'] == {'data': base64.b64encode(PCM).decode(), 'mimeType': 'audio/pcm;rate=16000'}
     assert seen['tool'] == {'functionResponses': [{'id': 'f1', 'name': 'brama', 'response': {'stan': 'zamknięta'}}]}
     assert seen['query'] == '/ws?key=' + GOOGLE_KEY

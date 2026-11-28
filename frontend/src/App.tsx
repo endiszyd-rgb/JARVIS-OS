@@ -15,6 +15,7 @@ import { DevicesPanel } from './features/devices/DevicesPanel'
 import { GatePanel } from './features/gate/GatePanel'
 import { VoicePanel } from './features/voice/VoicePanel'
 import { LivePanel } from './features/live/LivePanel'
+import { CallHistory, TasksPanel } from './features/live/LiveMemory'
 import { GateTile } from './features/gate/GateTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
@@ -233,6 +234,7 @@ export default function App() {
   }, [])
 
   const privateUnauthorized = useCallback(() => clearAuthentication('Sesja zakończyła się. Połącz się ponownie.'), [clearAuthentication])
+  const [memoryRefresh, setMemoryRefresh] = useState(0)
 
   const autoLogin = useRef(false)
   useEffect(() => {
@@ -368,7 +370,7 @@ export default function App() {
           view === 'home' ? <HomePanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'devices' ? <DevicesPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
-          view === 'voice' ? <>{isOwner && <LivePanel credential={session.credential} />}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
+          view === 'voice' ? <>{isOwner && <><LivePanel credential={session.credential} onEnded={() => setMemoryRefresh(value => value + 1)} /><div className="live-memory-grid"><TasksPanel credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} /><CallHistory credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} onTasksChanged={() => setMemoryRefresh(value => value + 1)} /></div></>}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
           view === 'kiosk' ? <KioskPanel credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
           view === 'cameras' ? <CamerasPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'account' ? <AccountPanel credential={session.credential} onUnauthorized={privateUnauthorized} accountSession={session.identity.kind === 'session'} /> :
