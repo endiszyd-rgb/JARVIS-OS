@@ -14,6 +14,7 @@ import { HomePanel } from './features/home/HomePanel'
 import { DevicesPanel } from './features/devices/DevicesPanel'
 import { GatePanel } from './features/gate/GatePanel'
 import { VoicePanel } from './features/voice/VoicePanel'
+import { LivePanel } from './features/live/LivePanel'
 import { GateTile } from './features/gate/GateTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
@@ -35,7 +36,7 @@ const viewDescriptions: Record<View, string> = {
   dashboard: 'Podgląd Twojej instalacji. Zawsze z jasnym stanem i zakresem działania.',
   kiosk: 'Jeden ekran na warsztat i telefon: polecenia głosowe, brama, kamery i dzisiejsze zlecenia.', system: 'Gotowość instalacji i informacje o bieżącym dostępie.',
   chat: 'Twoje rozmowy, zapisane sesje i wybór skonfigurowanego modelu.', settings: 'Wszystkie ustawienia w jednym miejscu: brama, AutoLogika, kamery, głos i asystent AI. Najedź na „?”, aby zobaczyć podpowiedź.',
-  voice: 'Komendy głosowe: nasłuch słowa aktywującego lub przytrzymaj i mów. Polecenia urządzeń wykonuje serwer.',
+  voice: 'Rozmowa na żywo z JARVIS-em oraz komendy głosowe. Polecenia urządzeń wykonuje serwer.',
   gate: 'Sterowanie bramą warsztatu, konfiguracja sterownika i historia poleceń.',
   cameras: 'Podgląd kamer warsztatu przez lokalny serwer go2rtc. Obraz nie opuszcza JARVIS bez logowania.',
   account: 'Twoje konto: weryfikacja dwuetapowa (2FA) wymagana do dostępu spoza warsztatu.',
@@ -367,7 +368,7 @@ export default function App() {
           view === 'home' ? <HomePanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'devices' ? <DevicesPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
-          view === 'voice' ? <VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
+          view === 'voice' ? <>{isOwner && <LivePanel credential={session.credential} />}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
           view === 'kiosk' ? <KioskPanel credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
           view === 'cameras' ? <CamerasPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'account' ? <AccountPanel credential={session.credential} onUnauthorized={privateUnauthorized} accountSession={session.identity.kind === 'session'} /> :

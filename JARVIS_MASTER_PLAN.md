@@ -405,12 +405,12 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 - **Blokady / dalsze kroki:** —
 
 #### M7.3 — Głosówki, STT/TTS, streaming, interruption i mierzenie opóźnienia.
-- **Status:** TODO
-- **Rozpoczęto / aktualizacja UTC:** —
+- **Status:** IN_PROGRESS
+- **Rozpoczęto / aktualizacja UTC:** 2026-11-28
 - **Kryterium akceptacji:** działająca, udokumentowana implementacja lub potwierdzony audyt; testy adekwatne do zadania.
-- **Wykonano / dowody (pliki, commit):** —
-- **Testy (komenda, wynik):** NOT_RUN
-- **Blokady / dalsze kroki:** —
+- **Wykonano / dowody (pliki, commit):** 0.20.0 na polecenie właściciela (specyfikacja asystenta telefonicznego, Etap 1): rozmowa na żywo przeglądarka ⇄ JARVIS ⇄ Gemini Live (`jarvis/live_voice.py`, `WS /api/v1/voice/live`, `frontend/src/features/live/`), strumień PCM w obie strony, przerywanie (barge-in), transkrypcja, pomiar czasu do pierwszego dźwięku, narzędzia JARVIS-a. Opis: `docs/ROZMOWA-NA-ZYWO.md`.
+- **Testy (komenda, wynik):** 2026-11-28 pytest `tests/test_live_voice.py` (atrapa dostawcy + klient Gemini na lokalnym serwerze WebSocket) PASS; vitest `frontend/src/features/live` PASS; Chrome z fałszywym mikrofonem: pełny tor z atrapą dostawcy PASS. Prawdziwy klucz Google/Gemini Live NOT_RUN.
+- **Blokady / dalsze kroki:** test właściciela z kluczem Google; Etap 2 (pamięć), Etap 3 (Twilio, M7.4).
 
 #### M7.4 — Połączenia przychodzące/wychodzące tylko gdy konto i dokumentacja potwierdzą możliwość; fallback tekstowy.
 - **Status:** TODO

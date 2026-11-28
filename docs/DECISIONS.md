@@ -116,3 +116,10 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - Na pytanie o darmową opcję dodano dostawcę **Groq** (domyślny): `groq/compound` z wbudowanym wyszukiwaniem, darmowy plan bez karty (po limicie błąd 429 → „wyczerpany darmowy limit”, bez opłat). Gemini odrzucony, bo wyszukiwanie Google w API wymaga podpiętej płatności. Konfiguracja zapisana przed Groq z kluczem Claude zostaje przy Claude.
 - Wpis zakresu w AGENTS.md zostawiony właścicielowi (plik reguł właściciela).
 
+## 2026-11-28 — asystent telefoniczny: architektura i Etap 1 (0.20.0)
+
+- Właściciel przekazał specyfikację „JARVIS OS – inteligentny system rozmów telefonicznych” (7 etapów) i wybrał: silnik **Gemini Live** (speech-to-speech, najtańszy z gotowych), operator **Twilio**, obecny numer Play jako numer JARVIS-a (przekierowanie wszystkich połączeń), nowy prywatny numer właściciela (przełączanie pilnych bez pętli), terminarz z AutoLogika OS (zgoda na osobny PR w AutoLogice: odczyt wolnych terminów, zapis wizyty PLAN po akceptacji właściciela), terminy wstępne potwierdzane przez właściciela.
+- Telefon Oppo jako bramka GSM odrzucony po weryfikacji: przechwycenie dźwięku rozmowy wymaga uprawnienia systemowego `CAPTURE_AUDIO_OUTPUT`, a wpuszczenia głosu do rozmowy GSM zwykła aplikacja nie zrobi. Oppo może trzymać kartę Play (SMS).
+- Etap 1: przekaźnik w JARVIS (nie bezpośrednio przeglądarka → Google), bo klucz zostaje na serwerze, narzędzia wykonują się w JARVIS z uprawnieniami rozmówcy, a ta sama sesja obsłuży Twilio Media Streams. Interfejs `LiveProvider` pozwala wymienić Gemini na OpenAI Realtime/ElevenLabs.
+- Nowa zależność `websockets==15.0.1` (klient Gemini Live i obsługa WebSocket w uvicorn).
+

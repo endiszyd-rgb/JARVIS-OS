@@ -6,6 +6,7 @@ import { ApiError } from '../../api'
 import { FieldLabel } from '../../components/HelpTip'
 import { GateSettings } from '../gate/GateSettings'
 import { WebAnswerSettings } from '../voice/WebAnswerSettings'
+import { LiveSettings } from '../live/LiveSettings'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
 import { ConnectionSettings } from '../workshop/TodayCard'
@@ -176,6 +177,7 @@ export function SettingsPanel(props: Props) {
         : tab === 'autologika' ? <ConnectionSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} onSaved={() => undefined} />
           : tab === 'cameras' ? <CameraSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
             : tab === 'voice' ? <><VoiceSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
+              <LiveSettings key={'live-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <WebAnswerSettings key={'web-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
               : <AssistantSettings {...props} />}
     </section>
