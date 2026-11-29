@@ -189,7 +189,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.23.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.24.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:

@@ -23,7 +23,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 
 ## Snapshot (aktualizuj po każdej sesji)
 
-- Data ostatniej aktualizacji: 2026-11-26
+- Data ostatniej aktualizacji: 2026-11-29 (0.24.0: JARVIS na Raspberry Pi — M8.3 IN_PROGRESS)
 - Bieżący etap: M5 — dom i urządzenia
 - Aktualne zadanie: M6.2 IN_PROGRESS (0.13.0 raport dnia na żywo z AutoLogiki); M5.5 sterowniki bramy DONE (realny sprzęt do sprawdzenia przez właściciela); M8.1 IN_PROGRESS — 0.12.0: dostęp zdalny z 2FA, rola operatora, kamery go2rtc, PWA (polecenie właściciela 2026-11-26)
 - Zadania VERIFIED: 24 / 45
@@ -448,12 +448,12 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 - **Blokady / dalsze kroki:** —
 
 #### M8.3 — Backup, restore drill, migracje, aktualizacje i rollback.
-- **Status:** TODO
-- **Rozpoczęto / aktualizacja UTC:** —
+- **Status:** IN_PROGRESS
+- **Rozpoczęto / aktualizacja UTC:** 2026-11-29
 - **Kryterium akceptacji:** działająca, udokumentowana implementacja lub potwierdzony audyt; testy adekwatne do zadania.
-- **Wykonano / dowody (pliki, commit):** —
-- **Testy (komenda, wynik):** NOT_RUN
-- **Blokady / dalsze kroki:** —
+- **Wykonano / dowody (pliki, commit):** 0.24.0 — JARVIS na Raspberry Pi jako serwer całodobowy (polecenie właściciela 2026-11-29): `scripts/build_rpi_package.py` (paczka offline arm64: CPython 3.12 z python-build-standalone i go2rtc arm64 sprawdzane SHA-256 z GitHuba, 60 kół aarch64), `scripts/rpi/install.sh` (instalacja/aktualizacja z wersjami `releases/` + `current`/`previous`, kopia bazy przed aktualizacją i importem, `--import-db`/`--import-env` z komputera Windows ze sprawdzeniem pliku przed zmianami, `--rollback`, `--status`), `jarvis.service` (użytkownik `jarvis`, 127.0.0.1, `Restart=always`, ograniczenia systemd — ocena 2.9), `jarvis-backup.timer` + `backup.sh` (nocna spójna kopia, 14 ostatnich, prawa 600), workflow `.github/workflows/rpi-package.yml` + `scripts/rpi_ci_check.sh`, `docs/RASPBERRY-PI.md`.
+- **Testy (komenda, wynik):** `.venv/bin/python -m pytest -q tests/test_rpi_package.py` 10 PASS; lokalnie (x86_64, bez systemd): instalacja na czysto → `/ready` jako użytkownik `jarvis`, panel 200; zła baza odrzucona bez zmian; import bazy i `.env` z Windows (BOM, CRLF) — zadanie z komputera widoczne, klucz właściciela z Windows działa, ścieżki Windows pominięte; aktualizacja z kopią; powrót do poprzedniej wersji; rotacja kopii; `systemd-analyze verify` PASS. GitHub Actions arm64: start na Debianie bookworm/trixie i pełna instalacja z systemd (restart po kill -9, kopia z timera, import, aktualizacja, rollback) PASS.
+- **Blokady / dalsze kroki:** test właściciela na fizycznym Raspberry Pi 3B+; ćwiczenie przywracania z kopii nocnej na Windows (instalator) nie jest jeszcze zautomatyzowane; odczyt AutoLogiki z Supabase (wymaga dostępu tylko do odczytu od właściciela); czuwanie „Jarvis” na PC jako „ucho” Raspberry.
 
 #### M8.4 — Testy end-to-end, bezpieczeństwa, regresji, CI i skan sekretów.
 - **Status:** TODO
@@ -520,6 +520,8 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 | 2026-10-28T14:20:39+00:00 | Publikacja VERIFIED | git push origin main PASS; ls-remote potwierdza 8cf20683525bdaeb20192e604d2cf881ce4afb1f. Zamknięto B5, README/status/handoff/raport/master zaktualizowane. | Źródła843pytest/75skip,149UI/build/protokoły/JS/pip/plan PASS; dokumentacja: plan25testów i diff. | źródła8cf2068; bieżący commit zamknięcia B5 | STOP po M3 |
 
 | 2026-10-28T14:58:29+00:00 | Instalator Windows VERIFIED (osobna dostawa) | Samowystarczalny per-user x64, localhost launcher, prywatny klucz/dane, skróty i uninstall. README/docs/WINDOWS-INSTALLER.md, scripts/windows_launcher.py/build_windows_installer.py/check_windows_installer.py, packaging/windows/jarvis.iss. | PASS847pytest/75skip,pipcheck/build,instalacja/reinstalacja/API/assets/Tk/restart/uninstall z zachowaniem danych; visual NOT_RUN | bieżący commit instalatora | odbiór lokalnego panelu; M4 STOP |
+
+| 2026-11-29 | M8.3 IN_PROGRESS | 0.24.0: paczka Raspberry Pi (arm64, offline), install.sh z aktualizacją/importem/rollbackiem, systemd z restartem po awarii, nocna kopia bazy, workflow arm64, docs/RASPBERRY-PI.md. | tests/test_rpi_package.py 10 PASS; lokalny scenariusz instalacji/importu/aktualizacji/rollbacku PASS; systemd-analyze verify PASS; arm64+systemd w CI PASS. Fizyczne Raspberry Pi NOT_RUN. | bieżący commit 0.24.0 | test na Raspberry Pi; Supabase read (zgoda); satelita czuwania |
 
 ## Blokady i decyzje użytkownika
 

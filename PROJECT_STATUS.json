@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "application_version": "0.23.0",
+  "application_version": "0.24.0",
   "handoff_revision": "0.10.4-handoff.1",
   "snapshot_date": "2026-11-26",
   "language": "pl",
@@ -241,7 +241,8 @@
         "0.20.0: rozmowa na żywo z JARVIS-em (Gemini Live, speech-to-speech): strumień audio w obie strony przez WebSocket, przerywanie, transkrypcja, narzędzia JARVIS-a (brama z potwierdzeniem, plan dnia, części, internet) — Etap 1 asystenta telefonicznego",
         "0.21.0: pamięć rozmów — notatka po każdej rozmowie (podsumowanie, auta, usterki, ustalenia, propozycje zadań), lista zadań właściciela, zapamiętywanie i wyszukiwanie w pamięci, zlecenia AutoLogiki po rejestracji/marce, stan systemu, kontekst ostatnich rozmów na start, wznawianie długich sesji Gemini; schemat 16 — Etap 2 asystenta telefonicznego",
         "0.22.0: czuwanie na słowo „Jarvis” rozpoznawane na komputerze (Silero VAD + Whisper base w instalatorze), rozmowa do chwili ciszy i powrót do czuwania; ciągłe słuchanie jako przełącznik; uczenie się zasad w rozmowie i czynności po cichu; dzienny limit minut; schemat 17",
-        "0.23.0: JARVIS w słuchawkach — Siri z opcją pełnego asystenta (narzędzia, pamięć, zadania przez Gemini z wywołaniami funkcji) oraz Etap 3: rozmowa telefoniczna z JARVIS-em przez Twilio Media Streams ⇄ Gemini Live (numery właściciela, PIN, przełączanie innych dzwoniących); schemat 18"
+        "0.23.0: JARVIS w słuchawkach — Siri z opcją pełnego asystenta (narzędzia, pamięć, zadania przez Gemini z wywołaniami funkcji) oraz Etap 3: rozmowa telefoniczna z JARVIS-em przez Twilio Media Streams ⇄ Gemini Live (numery właściciela, PIN, przełączanie innych dzwoniących); schemat 18",
+        "0.24.0: JARVIS na Raspberry Pi jako serwer całodobowy — paczka offline arm64 (Python 3.12, koła, go2rtc), install.sh z aktualizacją, importem bazy i .env z Windows, powrotem do poprzedniej wersji; systemd z restartem po awarii i nocną kopią bazy; workflow arm64; docs/RASPBERRY-PI.md"
       ],
       "pending": [
         "pełny WCAG/czytnik/Safari",
@@ -396,8 +397,8 @@
   },
   "windows_delivery": {
     "status": "build_pipeline_added_not_run",
-    "version": "0.23.0",
-    "installer": "JARVIS-OS-0.23.0-Setup-x64.exe",
+    "version": "0.24.0",
+    "installer": "JARVIS-OS-0.24.0-Setup-x64.exe",
     "sha256": "not_built_yet",
     "bytes": 28223337,
     "release_url": "",
@@ -468,5 +469,16 @@
     "wake_word_default": "jarvis",
     "ui": "frontend/src/features/voice",
     "microphone_verified": false
+  },
+  "raspberry_pi_delivery": {
+    "status": "build_pipeline_added",
+    "version": "0.24.0",
+    "package": "jarvis-os-0.24.0-rpi-aarch64.tar.gz",
+    "workflow": ".github/workflows/rpi-package.yml",
+    "ci_check": "scripts/rpi_ci_check.sh",
+    "guide": "docs/RASPBERRY-PI.md",
+    "physical_device_tested": false,
+    "wake_word_on_pi": false,
+    "autologika_supabase_read": "not_started_needs_owner_readonly_access"
   }
 }

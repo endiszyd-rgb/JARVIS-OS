@@ -1,0 +1,80 @@
+name: Raspberry Pi package
+# Builds jarvis-os-<version>-rpi-aarch64.tar.gz on a native arm64 runner and test-installs it:
+# full systemd install/restart/backup/import/update/rollback on the runner, plus a start on Debian bookworm and trixie
+# (the bases of Raspberry Pi OS) in containers. Manual run / PR touching the package → artifact; tag v* → attached to the release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['scripts/rpi/**', 'scripts/build_rpi_package.py', 'scripts/rpi_ci_check.sh', '.github/workflows/rpi-package.yml']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+      - name: Build package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/build_rpi_package.py --arch aarch64 --output "${{ runner.temp }}/rpi-build" | tee "${{ runner.temp }}/build.json"
+      - name: Unpack
+        run: |
+          mkdir "${{ runner.temp }}/unpacked"
+          tar xzf "${{ runner.temp }}"/rpi-build/*.tar.gz -C "${{ runner.temp }}/unpacked"
+          ls "${{ runner.temp }}/unpacked"
+          cd "${{ runner.temp }}/rpi-build" && sha256sum -c *.sha256
+      - name: Start on Debian bookworm and trixie (Raspberry Pi OS bases), without systemd
+        run: |
+          pkg=$(ls -d "${{ runner.temp }}"/unpacked/jarvis-os-*)
+          for release in bookworm trixie; do
+            echo "::group::$release"
+            docker run --rm -v "$pkg:/pkg:ro" debian:$release bash -euo pipefail -c '
+              cp -a /pkg /tmp/pkg
+              /tmp/pkg/install.sh --no-systemd
+              cd /var/lib/jarvis; set -a; . /etc/jarvis/jarvis.env; set +a
+              setpriv --reuid=jarvis --regid=jarvis --init-groups /opt/jarvis-os/current/venv/bin/python -m uvicorn jarvis.main:app \
+                --app-dir /opt/jarvis-os/current/app --host 127.0.0.1 --port 17321 --no-proxy-headers > /tmp/run.log 2>&1 &
+              for i in $(seq 1 90); do curl -fsS http://127.0.0.1:17321/ready >/dev/null 2>&1 && break; sleep 1; done
+              curl -fsS http://127.0.0.1:17321/ready || { cat /tmp/run.log; exit 1; }
+              curl -fsS http://127.0.0.1:17321/health; echo
+              /opt/jarvis-os/current/tools/go2rtc -version
+              ldd --version | head -1'
+            echo "::endgroup::"
+          done
+      - name: Full install with systemd (install, crash restart, backup, import, update, rollback)
+        run: |
+          pkg=$(ls -d "${{ runner.temp }}"/unpacked/jarvis-os-*)
+          sudo bash scripts/rpi_ci_check.sh "$pkg" "${{ runner.temp }}/rpi-build/smoke.json"
+      - name: Service log
+        if: always()
+        run: sudo journalctl -u jarvis --no-pager -n 100 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-OS-raspberry-pi
+          path: |
+            ${{ runner.temp }}/rpi-build/*.tar.gz
+            ${{ runner.temp }}/rpi-build/*.sha256
+            ${{ runner.temp }}/rpi-build/smoke.json
+          if-no-files-found: error
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          for i in 1 2 3 4 5 6; do gh release view "$tag" >/dev/null 2>&1 && break; gh release create "$tag" --generate-notes && break; sleep 20; done
+          gh release upload "$tag" --clobber "${{ runner.temp }}"/rpi-build/*.tar.gz "${{ runner.temp }}"/rpi-build/*.sha256

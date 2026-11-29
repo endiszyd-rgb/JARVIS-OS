@@ -1,0 +1,10 @@
+[Unit]
+Description=JARVIS OS — kopia bazy co noc
+
+[Timer]
+OnCalendar=*-*-* 03:15
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
