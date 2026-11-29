@@ -123,3 +123,12 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - Etap 1: przekaźnik w JARVIS (nie bezpośrednio przeglądarka → Google), bo klucz zostaje na serwerze, narzędzia wykonują się w JARVIS z uprawnieniami rozmówcy, a ta sama sesja obsłuży Twilio Media Streams. Interfejs `LiveProvider` pozwala wymienić Gemini na OpenAI Realtime/ElevenLabs.
 - Nowa zależność `websockets==15.0.1` (klient Gemini Live i obsługa WebSocket w uvicorn).
 
+## 2026-11-29 — asystent telefoniczny: Etap 2, pamięć rozmów (0.21.0)
+
+- Notatka po rozmowie powstaje modelem tekstowym Gemini (`generateContent` z `responseSchema`) tym samym kluczem właściciela co rozmowa — bez nowego klucza i dostawcy. Awaria podsumowania nie blokuje zapisu: zostaje notatka automatyczna z przyczyną.
+- Zadania z podsumowania są **propozycjami**; zadanie powstaje tylko na wyraźną prośbę w rozmowie (narzędzie) albo kliknięciem w panelu — model nie dopisuje właścicielowi obowiązków sam.
+- „Zapamiętaj” w rozmowie zapisuje do istniejącej pamięci osobistej (nowe źródło `owner_voice`) z jej wyłącznikiem i filtrem haseł; ekstraktor automatyczny pamięci (D07) nadal nie działa na głosie.
+- Kontekst na start rozmowy (pamięć, notatki ostatnich rozmów, zadania) jest oznaczony jako dane, nie polecenia; notatki z rozmów nie są automatycznie przenoszone do pamięci długoterminowej.
+- Ciągłość długich rozmów przez mechanizmy Gemini Live (`contextWindowCompression` + `sessionResumption`), nie przez własne odtwarzanie historii.
+- Zakres AutoLogiki pozostaje tylko do odczytu (otwarte zlecenia i szczegóły); zapis wizyt to Etap 4 z osobnym PR w AutoLogice.
+

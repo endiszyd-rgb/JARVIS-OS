@@ -25,3 +25,24 @@ it('saves the Google key, voice and notes without showing the key again', async 
   await waitFor(() => expect(screen.getByLabelText('Klucz Google AI Studio')).toHaveValue(''))
   expect(document.body.innerHTML).not.toContain('AIzaSecretSecret')
 })
+
+it('saves the conversation memory options', async () => {
+  const saved: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, options: RequestInit = {}) => {
+    if (options.method === 'PUT') { const body = JSON.parse(String(options.body)); saved.push(body.config); return json({ config: body.config, revision: 2 }) }
+    return json({ config: { enabled: true, provider: 'gemini', api_key: '••••••••', api_key_set: true, model: 'gemini-3.8-live', voice: 'Charon', max_minutes: 30, instructions: '',
+      remember_calls: true, keep_transcripts: true, retention_days: 90, summaries: true, summary_model: 'gemini-3.8-flash', context_calls: 5 }, revision: 1, voices: [] })
+  }))
+  const user = userEvent.setup()
+  render(<LiveSettings credential="token" onUnauthorized={vi.fn()} />)
+  await user.click(await screen.findByLabelText('Zachowuj pełną transkrypcję'))
+  const retention = screen.getByLabelText('Przechowuj rozmowy (dni)')
+  await user.clear(retention); await user.type(retention, '30')
+  const context = screen.getByLabelText('Ile ostatnich rozmów pamięta')
+  await user.clear(context); await user.type(context, '3')
+  await user.click(screen.getByRole('button', { name: 'Zapisz' }))
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0]).toMatchObject({ api_key: '••••••••', remember_calls: true, keep_transcripts: false, retention_days: 30, summaries: true, context_calls: 3, summary_model: 'gemini-3.8-flash' })
+  await user.click(screen.getByLabelText('Zapisuj notatki z rozmów (Głos → Historia rozmów)'))
+  expect(screen.getByLabelText('Twórz podsumowanie: auta, usterki, ustalenia, zadania')).toBeDisabled()
+})

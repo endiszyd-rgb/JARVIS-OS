@@ -3,12 +3,12 @@ import { Mic, PhoneOff, Send, Sparkles } from 'lucide-react'
 import { BrowserLiveAudio } from './liveAudio'
 import type { LiveAudioEngine } from './liveAudio'
 import './live.css'
+import { TOOL_NAMES } from './toolNames'
 
 type Phase = 'idle' | 'connecting' | 'live' | 'ended' | 'error'
 interface Line { role: 'user' | 'jarvis'; text: string }
 interface Tool { id: number; name: string; status: 'running' | 'ok' | 'error'; summary?: string | null }
 
-const TOOL_NAMES: Record<string, string> = { brama: 'Brama', plan_dnia: 'Plan dnia', czesci_do_zamowienia: 'Części', pytanie_z_internetu: 'Internet', czas: 'Czas' }
 const ERRORS: Record<string, string> = {
   not_configured: 'Rozmowa na żywo nie jest jeszcze skonfigurowana — wpisz klucz Google AI Studio w Ustawienia → Głos.',
   unauthorized: 'Brak dostępu do rozmowy na żywo (tylko właściciel; z zewnątrz — konto z 2FA).',
@@ -21,8 +21,8 @@ export function liveUrl(location: Location = window.location) {
 }
 
 /** Live voice conversation with JARVIS: speak naturally, interrupt at any time, JARVIS uses its tools. */
-export function LivePanel({ credential, engineFactory = () => new BrowserLiveAudio(), socketFactory = (url: string) => new WebSocket(url) }:
-  { credential: string; engineFactory?: () => LiveAudioEngine; socketFactory?: (url: string) => WebSocket }) {
+export function LivePanel({ credential, engineFactory = () => new BrowserLiveAudio(), socketFactory = (url: string) => new WebSocket(url), onEnded }:
+  { credential: string; engineFactory?: () => LiveAudioEngine; socketFactory?: (url: string) => WebSocket; onEnded?: (callId: string | null) => void }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [lines, setLines] = useState<Line[]>([])
   const [tools, setTools] = useState<Tool[]>([])
@@ -35,6 +35,8 @@ export function LivePanel({ credential, engineFactory = () => new BrowserLiveAud
   const socket = useRef<WebSocket | null>(null)
   const engine = useRef<LiveAudioEngine | null>(null)
   const toolId = useRef(0)
+  const reported = useRef(true)
+  const reportEnd = (callId: string | null) => { if (!reported.current) { reported.current = true; onEnded?.(callId) } }
   const listEnd = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => () => { void stop() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -61,6 +63,7 @@ export function LivePanel({ credential, engineFactory = () => new BrowserLiveAud
     try { ws = socketFactory(liveUrl()) } catch { setPhase('error'); setError('Nie można połączyć się z JARVIS-em.'); return }
     ws.binaryType = 'arraybuffer'
     socket.current = ws
+    reported.current = false
     let breakTurn = true
     ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: credential }))
     ws.onmessage = event => {
@@ -91,7 +94,8 @@ export function LivePanel({ credential, engineFactory = () => new BrowserLiveAud
           setError(ERRORS[String(data.code)] ?? String(data.message ?? 'Błąd rozmowy.'))
           if (data.code) void stop('error')
           break
-        case 'ended': void stop('ended'); break
+        case 'resumed': break  // Gemini renewed its connection; the conversation goes on
+        case 'ended': reportEnd(typeof data.call_id === 'string' ? data.call_id : null); void stop('ended'); break
       }
     }
     ws.onclose = () => { if (socket.current === ws) void stop('ended') }
@@ -101,6 +105,7 @@ export function LivePanel({ credential, engineFactory = () => new BrowserLiveAud
   async function stop(next: Phase = 'ended') {
     const ws = socket.current, audio = engine.current
     socket.current = null; engine.current = null
+    if (ws) reportEnd(null)  // ended here: the server saves the call note a moment later
     if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send(JSON.stringify({ type: 'stop' })) } catch { /* ignore */ } ws.close() }
     await audio?.stop()
     setMic(0); setTalking(false)
@@ -116,7 +121,7 @@ export function LivePanel({ credential, engineFactory = () => new BrowserLiveAud
   const live = phase === 'live'
   return <section className="panel live-panel" aria-labelledby="live-title">
     <h2 className="panel-heading" id="live-title"><Sparkles aria-hidden="true" />Rozmowa z JARVIS-em</h2>
-    <p className="panel-description">Mów normalnie, możesz przerwać mu w pół zdania. JARVIS sam sprawdza bramę, plan dnia, części i internet.</p>
+    <p className="panel-description">Mów normalnie, możesz przerwać mu w pół zdania. JARVIS sam sprawdza bramę, zlecenia, części i internet, pamięta poprzednie rozmowy i zapisuje zadania.</p>
     <div className="live-stage">
       <button type="button" className={'live-orb' + (live ? ' is-live' : '') + (talking ? ' is-talking' : '')} style={{ ['--mic' as string]: String(mic) }}
         disabled={phase === 'connecting'} onClick={() => { if (live || phase === 'connecting') void stop(); else void start() }}
