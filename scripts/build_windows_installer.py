@@ -27,6 +27,14 @@ GO2RTC_RELEASE = 'https://api.github.com/repos/AlexxIT/go2rtc/releases/tags/v1.9
 GO2RTC_ASSET = re.compile(r'^go2rtc_win64\.zip$')
 FFMPEG_RELEASE = 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest'
 FFMPEG_ASSET = re.compile(r'^ffmpeg-n(\d+)\.(\d+)-latest-win64-lgpl-\d+\.\d+\.zip$')
+# Wake word „Jarvis” (standby): Silero VAD (MIT) + Whisper base int8 (MIT) for sherpa-onnx (Apache-2.0).
+# These release assets predate GitHub's published digests, so the SHA-256 is pinned here (checked 2026-11-29).
+WAKE_BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/'
+WAKE_DOWNLOADS = {
+    'sherpa-onnx-whisper-base.tar.bz2': '911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de',
+    'silero_vad.onnx': '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
+}
+WAKE_FILES = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 
 
 def github_json(url):
@@ -86,6 +94,32 @@ def download_camera_tools(work: Path, tools: Path) -> dict:
         f"- FFmpeg {bundled['ffmpeg']['asset']} — licencja LGPL (patrz ffmpeg-LICENSE.txt) — build https://github.com/BtbN/FFmpeg-Builds, "
         f"kod źródłowy https://ffmpeg.org/download.html ({bundled['ffmpeg']['sha256']})\n", encoding='utf-8')
     return bundled
+
+
+def download_wake_models(work: Path, target: Path) -> dict:
+    """Put the standby models into <payload>/tools/wake (only the int8 Whisper files, ~160 MB)."""
+    work.mkdir(parents=True, exist_ok=True)
+    target.mkdir(parents=True, exist_ok=True)
+    for name, digest in WAKE_DOWNLOADS.items():
+        path = work / name
+        urllib.request.urlretrieve(WAKE_BASE + name, path)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise SystemExit('Checksum mismatch for ' + name)
+    shutil.copy2(work / 'silero_vad.onnx', target / 'silero_vad.onnx')
+    with tarfile.open(work / 'sherpa-onnx-whisper-base.tar.bz2', 'r:bz2') as archive:
+        for member in archive.getmembers():
+            if member.isfile() and safe_member(member.name) and Path(member.name).name in WAKE_FILES:
+                (target / Path(member.name).name).write_bytes(archive.extractfile(member).read())
+    missing = [name for name in WAKE_FILES if not (target / name).is_file()]
+    if missing:
+        raise SystemExit('Wake model files missing: ' + ', '.join(missing))
+    (target / 'THIRD-PARTY.txt').write_text(
+        'Rozpoznawanie słowa „Jarvis” na tym komputerze (tryb czuwania):\n\n'
+        '- Silero VAD — licencja MIT — https://github.com/snakers4/silero-vad\n'
+        '- Whisper base (OpenAI), eksport int8 ONNX z sherpa-onnx — licencja MIT — https://github.com/openai/whisper\n'
+        '- sherpa-onnx — licencja Apache-2.0 — https://github.com/k2-fsa/sherpa-onnx\n'
+        + ''.join(f'  {name}: sha256 {digest}\n' for name, digest in WAKE_DOWNLOADS.items()), encoding='utf-8')
+    return {'files': sorted(p.name for p in target.iterdir()), 'sources': WAKE_DOWNLOADS}
 
 
 def installer_name():
@@ -161,6 +195,8 @@ def main():
         shutil.copy2(ROOT / name, app / name)
     shutil.copy2(ROOT / 'docs' / 'WINDOWS-INSTALLER.md', stage / 'START-HERE.md')
     bundled = {} if args.no_camera_tools else download_camera_tools(output / 'tools-download', stage / 'tools')
+    if not args.no_camera_tools:
+        bundled['wake'] = download_wake_models(output / 'wake-download', stage / 'tools' / 'wake')
     # Production payload: no source .env, DB, model, venv or developer tooling.
     for path in stage.rglob('*'):
         if path.is_file() and (path.name == '.env' or path.suffix in ('.db', '.sqlite3', '.gguf', '.safetensors')):

@@ -132,3 +132,10 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - Ciągłość długich rozmów przez mechanizmy Gemini Live (`contextWindowCompression` + `sessionResumption`), nie przez własne odtwarzanie historii.
 - Zakres AutoLogiki pozostaje tylko do odczytu (otwarte zlecenia i szczegóły); zapis wizyt to Etap 4 z osobnym PR w AutoLogice.
 
+## 2026-11-29 — czuwanie na „Jarvis” i uczenie się w rozmowie (0.22.0)
+
+- Właściciel wybrał **wariant A**: JARVIS czuwa i budzi się na „Jarvis”, rozmowa trwa do chwili ciszy; **wariant B** (ciągłe słuchanie, Gemini decyduje) jako przełącznik. To wypełnia wcześniejsze „wake-word: tak” z tabeli decyzji.
+- Słowo rozpoznaje komputer w warsztacie: Silero VAD + Whisper base (sherpa-onnx). Odrzucone: model słów kluczowych sherpa-onnx (angielski — 0–2 z 18 polskich wymówień, przy niższym progu już fałszywe alarmy), Whisper tiny (32/60), rozpoznawanie mowy przeglądarki (wysyła cały dźwięk do Google). W czuwaniu nic nie idzie do internetu i nie jest zapisywane.
+- „Na każde zdanie odpowiada, chyba że go nauczę” = zasady w instrukcji (`naucz_sie`) + tryb cichy dla czynności wymuszany przez serwer (wyciszenie odpowiedzi po udanej czynności). Błąd i prośba o potwierdzenie bramy są zawsze mówione; zasady nie znoszą potwierdzeń ani zasad twardych. Zgodnie z D18 zmiana zachowania z rozmowy trafia do ustawień widocznych i odwracalnych w panelu.
+- Ochrona kosztów: dzienny limit minut rozmów (domyślnie 120) dla wszystkich trybów.
+

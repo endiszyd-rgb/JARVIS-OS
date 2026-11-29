@@ -7,6 +7,7 @@ import { FieldLabel } from '../../components/HelpTip'
 import { GateSettings } from '../gate/GateSettings'
 import { WebAnswerSettings } from '../voice/WebAnswerSettings'
 import { LiveSettings } from '../live/LiveSettings'
+import { LiveRules } from '../live/LiveRules'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
 import { ConnectionSettings } from '../workshop/TodayCard'
@@ -178,6 +179,7 @@ export function SettingsPanel(props: Props) {
           : tab === 'cameras' ? <CameraSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
             : tab === 'voice' ? <><VoiceSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <LiveSettings key={'live-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
+              <LiveRules key={'rules-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <WebAnswerSettings key={'web-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
               : <AssistantSettings {...props} />}
     </section>

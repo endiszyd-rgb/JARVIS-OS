@@ -55,6 +55,9 @@ def install(c):
         status TEXT NOT NULL CHECK(status IN ('open','done')), source TEXT NOT NULL, call_id TEXT,
         created REAL NOT NULL, updated REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS owner_tasks_status ON owner_tasks(status, created);
+    CREATE TABLE IF NOT EXISTS live_rules(id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('rule','silent')),
+        tool TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, source TEXT NOT NULL, created REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS live_usage(day TEXT PRIMARY KEY, seconds INTEGER NOT NULL);
     ''')
     # a summary running in the background when JARVIS stopped will never finish: keep the automatic note
     c.execute("UPDATE live_calls SET summary_source='auto',summary_error='Podsumowanie przerwane (restart JARVIS-a) — możesz je ponowić' "
@@ -317,3 +320,77 @@ def find_open_task(c, phrase):
 
 def tasks_for_voice(tasks):
     return [{'nr': i + 1, 'tresc': t['text'], **({'termin': t['due']} if t['due'] else {})} for i, t in enumerate(tasks)]
+
+
+# --------------------------------------------------------------------------------------------- learned behaviour
+
+MAX_RULES = 40
+
+
+def rule_row(row):
+    return {'id': row['id'], 'kind': row['kind'], 'tool': row['tool'], 'text': row['text'], 'source': row['source'], 'created': row['created']}
+
+
+def list_rules(c):
+    return [rule_row(r) for r in c.execute("SELECT * FROM live_rules ORDER BY kind, created")]
+
+
+def rules_for_prompt(c):
+    return [r['text'] for r in list_rules(c) if r['kind'] == 'rule']
+
+
+def silent_tools(c):
+    return [r['tool'] for r in list_rules(c) if r['kind'] == 'silent']
+
+
+def add_rule(c, text, source='voice'):
+    """Returns (rule, created). The same wording is not stored twice."""
+    text = ' '.join(str(text).split())[:300]
+    if len(text) < 4:
+        raise HTTPException(422, 'Zasada jest pusta')
+    for row in c.execute("SELECT * FROM live_rules WHERE kind='rule'"):
+        if fold(row['text']).strip('. ') == fold(text).strip('. '):
+            return rule_row(row), False
+    if c.execute("SELECT COUNT(*) FROM live_rules WHERE kind='rule'").fetchone()[0] >= MAX_RULES:
+        raise HTTPException(409, f'Za dużo zasad ({MAX_RULES}) — usuń niepotrzebne w panelu')
+    ident = str(uuid.uuid4())
+    c.execute('INSERT INTO live_rules VALUES(?,?,?,?,?,?)', (ident, 'rule', '', text, source, time.time()))
+    return rule_row(c.execute('SELECT * FROM live_rules WHERE id=?', (ident,)).fetchone()), True
+
+
+def find_rules(c, phrase):
+    query_terms = terms(phrase)
+    rules = [r for r in list_rules(c) if r['kind'] == 'rule']
+    if not query_terms:
+        return []
+    scored = sorted(((matches(r['text'], query_terms), r) for r in rules), key=lambda item: -item[0])
+    best = scored[0][0] if scored else 0
+    return [r for score, r in scored if score and score == best]
+
+
+def set_silent(c, tool, silent, source='voice'):
+    c.execute("DELETE FROM live_rules WHERE kind='silent' AND tool=?", (tool,))
+    if silent:
+        c.execute('INSERT INTO live_rules VALUES(?,?,?,?,?,?)', (str(uuid.uuid4()), 'silent', tool, tool, source, time.time()))
+    return silent_tools(c)
+
+
+def delete_rule(c, ident):
+    return c.execute('DELETE FROM live_rules WHERE id=?', (ident,)).rowcount
+
+
+# --------------------------------------------------------------------------------------------- daily usage (cost guard)
+
+def today(now=None):
+    return datetime.fromtimestamp(now or time.time(), TZ).strftime('%Y-%m-%d')
+
+
+def add_usage(c, seconds, now=None):
+    c.execute('INSERT INTO live_usage VALUES(?,?) ON CONFLICT(day) DO UPDATE SET seconds=seconds+excluded.seconds',
+              (today(now), int(max(0, seconds))))
+    c.execute('DELETE FROM live_usage WHERE day<?', (today((now or time.time()) - 400 * 86400),))
+
+
+def usage_today(c, now=None):
+    row = c.execute('SELECT seconds FROM live_usage WHERE day=?', (today(now),)).fetchone()
+    return row[0] if row else 0

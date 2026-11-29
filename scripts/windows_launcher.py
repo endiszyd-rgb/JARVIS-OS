@@ -48,12 +48,14 @@ def desktop_url(port, view='kiosk'):
 
 
 def bundled_tools(root=None):
-    """go2rtc/ffmpeg shipped by the installer in <install>\\tools (camera previews); missing files are skipped."""
+    """go2rtc/ffmpeg (camera previews) and the wake models shipped by the installer in <install>\\tools; missing files are skipped."""
     tools = Path(root) if root else APP_ROOT.parent / 'tools'
     found = {}
     for name, variable in (('go2rtc.exe', 'JARVIS_GO2RTC_BIN'), ('ffmpeg.exe', 'JARVIS_FFMPEG_BIN')):
         if (tools / name).is_file():
             found[variable] = str(tools / name)
+    if (tools / 'wake' / 'silero_vad.onnx').is_file():
+        found['JARVIS_WAKE_MODELS'] = str(tools / 'wake')  # standby: local „Jarvis”
     return found
 
 

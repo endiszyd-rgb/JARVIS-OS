@@ -122,7 +122,7 @@ def test_conversation_relays_audio_runs_the_gate_with_confirmation_and_passes_ba
     with client.websocket_connect('/api/v1/voice/live') as ws:
         ws.send_json({'type': 'auth', 'token': KEY})
         ready = ws.receive_json()
-        assert ready == {'type': 'ready', 'model': 'gemini-3.8-live', 'voice': 'Charon', 'provider': 'fake', 'in_rate': 16000, 'out_rate': 24000}
+        assert ready == {'type': 'ready', 'model': 'gemini-3.8-live', 'voice': 'Charon', 'provider': 'fake', 'mode': 'conversation', 'in_rate': 16000, 'out_rate': 24000}
         greeting = receive_until(ws, lambda m: m[0] == 'event' and m[1]['type'] == 'turn_complete')
         assert ('event', {'type': 'transcript', 'role': 'jarvis', 'text': 'Dobry wieczór.'}) in greeting
         assert any(kind == 'audio' and data == b'\x10\x00' * 50 for kind, data in greeting)
@@ -270,7 +270,9 @@ def test_gemini_live_protocol_against_a_local_websocket_server():
     assert setup['generationConfig'] == {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Orus'}}}}
     assert setup['systemInstruction'] == {'parts': [{'text': 'SYSTEM'}]} and setup['inputAudioTranscription'] == {} and setup['outputAudioTranscription'] == {}
     assert [f['name'] for f in setup['tools'][0]['functionDeclarations']] == ['brama', 'plan_dnia', 'czesci_do_zamowienia', 'pytanie_z_internetu', 'czas',
-        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu']
+        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu',
+        'naucz_sie', 'zapomnij_zasade', 'tryb_cichy', 'koniec_rozmowy']
+    assert {f['behavior'] for f in setup['tools'][0]['functionDeclarations']} == {'BLOCKING'}
     assert setup['contextWindowCompression'] == {'slidingWindow': {}} and setup['sessionResumption'] == {}
     assert seen['audio'] == {'data': base64.b64encode(PCM).decode(), 'mimeType': 'audio/pcm;rate=16000'}
     assert seen['tool'] == {'functionResponses': [{'id': 'f1', 'name': 'brama', 'response': {'stan': 'zamknięta'}}]}

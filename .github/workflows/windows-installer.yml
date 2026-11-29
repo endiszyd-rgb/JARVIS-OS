@@ -46,6 +46,12 @@ jobs:
           & "$tools\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
           if ($LASTEXITCODE -ne 0) { throw 'ffmpeg.exe does not start' }
           Get-Content "$tools\THIRD-PARTY.txt"
+      - name: Smoke-test the wake word models (local „Jarvis”, standby)
+        run: |
+          $payload = "${{ runner.temp }}\jarvis-build\payload"
+          & "$payload\runtime\python.exe" -I scripts\wake_check.py "$payload\tools\wake" "$payload\app"
+          if ($LASTEXITCODE -ne 0) { throw 'wake models do not load on Windows' }
+          Get-Content "$payload\tools\wake\THIRD-PARTY.txt"
       - name: Camera end-to-end (RTSP test pattern → built-in go2rtc → JPEG), informational
         continue-on-error: true
         run: python scripts/camera_e2e_check.py "${{ runner.temp }}\jarvis-build\payload\tools" "${{ runner.temp }}\camera-e2e"

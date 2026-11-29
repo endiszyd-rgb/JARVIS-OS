@@ -47,6 +47,8 @@ export interface LiveAudioEngine {
   flush(): void
   speaking(): boolean
   stop(): Promise<void>
+  /** Short sound: 'wake' after „Jarvis”, 'done' after an action the owner wants done silently. */
+  chime?(kind: 'wake' | 'done'): void
 }
 
 /** Browser implementation (Web Audio). Echo cancellation and noise suppression come from getUserMedia. */
@@ -74,6 +76,17 @@ export class BrowserLiveAudio implements LiveAudioEngine {
     this.capture.createMediaStreamSource(this.stream).connect(this.node)
     this.node.connect(this.capture.destination)
     this.output = new AudioContext({ sampleRate: OUT_RATE })
+  }
+
+  chime(kind: 'wake' | 'done') {
+    const context = this.output
+    if (!context) return
+    ;(kind === 'wake' ? [660, 990] : [880]).forEach((frequency, index) => {
+      const tone = context.createOscillator(), gain = context.createGain(), at = context.currentTime + 0.02 + index * 0.12
+      tone.type = 'sine'; tone.frequency.value = frequency
+      gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(0.25, at + 0.01); gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.11)
+      tone.connect(gain).connect(context.destination); tone.start(at); tone.stop(at + 0.12)
+    })
   }
 
   play(pcm: ArrayBuffer) {
