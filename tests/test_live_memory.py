@@ -354,8 +354,8 @@ def test_schema_16_migration_adds_call_memory_with_a_backup(tmp_path):
         assert config['enabled'] is True and config['api_key_set'] is True and config['remember_calls'] is True
         assert c.get('/api/v1/voice/calls', headers=OWNER).json() == {'calls': [], 'total': 0}
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
-    backups = list((tmp_path / 'backups').glob('before-schema16-*.sqlite3'))
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
+    backups = list((tmp_path / 'backups').glob('before-schema17-*.sqlite3'))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 15

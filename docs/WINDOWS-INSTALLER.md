@@ -33,6 +33,8 @@ Ten sam skrypt uruchamia `.github/workflows/windows-installer.yml` na `windows-l
 
 Od 0.18.0 skrypt pobiera też narzędzia kamer do `payload\tools`: go2rtc v1.9.14 (`go2rtc_win64.zip`) i FFmpeg LGPL (BtbN/FFmpeg-Builds, `latest`), oba sprawdzane z SHA-256 podanym przez GitHub; `tools\THIRD-PARTY.txt` zawiera wersje, sumy i źródła, `ffmpeg-LICENSE.txt` licencję FFmpeg. `--no-camera-tools` buduje bez nich (wtedy tylko własny go2rtc). Workflow uruchamia `go2rtc.exe -version`, `ffmpeg.exe -version` i informacyjny test RTSP → go2rtc → JPEG (`scripts/camera_e2e_check.py`). JARVIS uruchamia go2rtc tylko na `127.0.0.1:1984`; konfiguracja i dziennik: `dane\go2rtc`. Kamery: [DOSTEP-ZDALNY.md](DOSTEP-ZDALNY.md#5-kamery-od-0180-wbudowany-go2rtc).
 
+Od 0.22.0 w `payload\tools\wake` są modele czuwania na słowo „Jarvis” (~160 MB): Silero VAD (`silero_vad.onnx`, MIT) i Whisper base int8 (`base-encoder.int8.onnx`, `base-decoder.int8.onnx`, `base-tokens.txt`, MIT) z wydania `asr-models` sherpa-onnx (Apache-2.0). Te pliki nie mają sum publikowanych przez GitHub, więc SHA-256 archiwów jest przypięte w `scripts/build_windows_installer.py`. Launcher ustawia `JARVIS_WAKE_MODELS`; workflow ładuje modele na Windows i dekoduje próbkę (`scripts/wake_check.py`). Opis trybu: [ROZMOWA-NA-ZYWO.md](ROZMOWA-NA-ZYWO.md#czuwanie-na-jarvis-i-uczenie-się-0220).
+
 Skrypt wymaga nowego folderu wyniku, kopiuje runtime, instaluje produkcyjne zależności z requirements/lock, kompiluje UI i instalator oraz zapisuje SHA-256. Nie pakuje roboczej bazy, `.env`, node_modules ani `.venv`. Runtime i zależności są zawartością instalatora, nie repozytorium Git. Ich pliki licencji pozostają w paczce.
 
 ## Weryfikacja

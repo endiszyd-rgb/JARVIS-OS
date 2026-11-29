@@ -129,3 +129,6 @@ def test_bundled_camera_tools_are_found_next_to_the_app(tmp_path):
     (tmp_path / 'go2rtc.exe').write_bytes(b'x')
     (tmp_path / 'ffmpeg.exe').write_bytes(b'x')
     assert bundled_tools(tmp_path) == {'JARVIS_GO2RTC_BIN': str(tmp_path / 'go2rtc.exe'), 'JARVIS_FFMPEG_BIN': str(tmp_path / 'ffmpeg.exe')}
+    (tmp_path / 'wake').mkdir()
+    (tmp_path / 'wake' / 'silero_vad.onnx').write_bytes(b'x')
+    assert bundled_tools(tmp_path)['JARVIS_WAKE_MODELS'] == str(tmp_path / 'wake')

@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -150,7 +150,7 @@ class Retention(Strict):
     dry_run: bool = True
 
 
-SCHEMA_VERSION = 16  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks
+SCHEMA_VERSION = 17  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks; 17: learned rules, daily usage
 
 
 class VoiceCommand(Strict):
@@ -189,7 +189,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.21.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.22.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:
@@ -370,7 +370,7 @@ def create_app(db_path=None, api_key=None):
 
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'version': '0.20.0', 'integration_mode': 'demo_with_optional_readonly', 'autologika_audit': AUDITED_COMMIT}
+        return {'status': 'ok', 'version': app.version, 'integration_mode': 'demo_with_optional_readonly', 'autologika_audit': AUDITED_COMMIT}
 
     @app.get('/ready')
     @api.get('/ready')
@@ -1301,8 +1301,48 @@ def create_app(db_path=None, api_key=None):
 
     @api.get('/config/live-voice',dependencies=[Depends(auth)])
     def live_voice_read():
-        with db() as c: config,revision=live_voice.load(c)
-        return {'config':config.masked(),'revision':revision,'voices':list(live_voice.VOICES),'active':len(live_sessions)}
+        with db() as c:
+            config,revision=live_voice.load(c)
+            used=live_memory.usage_today(c)
+        return {'config':config.masked(),'revision':revision,'voices':list(live_voice.VOICES),'active':len(live_sessions),
+                'wake':wake_status(),'used_today_minutes':round(used/60,1)}
+
+    def wake_status():
+        return {'available':True,'reason':''} if app.state.wake_listener_factory is not None else wake.status()
+
+    class RuleCreate(Strict):
+        text:str=Field(min_length=4,max_length=300)
+
+    class SilentUpdate(Strict):
+        tools:list[Literal['brama','dodaj_zadanie','zakoncz_zadanie','zapamietaj']]=Field(max_length=4)
+
+    @api.get('/voice/rules',dependencies=[Depends(auth)])
+    def rules_read():
+        with db() as c: rules=live_memory.list_rules(c)
+        return {'rules':[r for r in rules if r['kind']=='rule'],'silent':[r['tool'] for r in rules if r['kind']=='silent'],'silentable':list(live_voice.SILENTABLE)}
+
+    @api.post('/voice/rules',dependencies=[Depends(auth)],status_code=201)
+    def rules_create(body:RuleCreate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            rule,created=live_memory.add_rule(c,body.text,'panel')
+            if created: audit(c,'voice.rule_learned',{'id':rule['id'],'source':'panel'})
+        return {'rule':rule,'created':created}
+
+    @api.delete('/voice/rules/{rule_id}',dependencies=[Depends(auth)])
+    def rules_delete(rule_id:str=FastAPIPath(max_length=64)):
+        with db() as c:
+            if not live_memory.delete_rule(c,rule_id): raise HTTPException(404,'Nie ma takiej zasady')
+            audit(c,'voice.rule_forgotten',{'id':rule_id,'source':'panel'})
+        return {'deleted':rule_id}
+
+    @api.put('/voice/silent',dependencies=[Depends(auth)])
+    def silent_write(body:SilentUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            for tool in live_voice.SILENTABLE: live_memory.set_silent(c,tool,tool in body.tools,'panel')
+            audit(c,'voice.silent_changed',{'tools':sorted(set(body.tools)),'source':'panel'})
+            return {'silent':live_memory.silent_tools(c)}
 
     @api.put('/config/live-voice',dependencies=[Depends(auth)])
     def live_voice_write(body:LiveVoiceUpdate):
@@ -1532,7 +1572,39 @@ def create_app(db_path=None, api_key=None):
                     await asyncio.wait_for(live_adapter().read(),5); state['autologika']='połączona, odpowiada'
                 except Exception: state['autologika']='skonfigurowana, ale nie odpowiada'  # noqa: BLE001
             return state
-        return {'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
+        async def naucz_sie(args):
+            def learn():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    rule,created=live_memory.add_rule(c,args.get('zasada',''),'voice')
+                    if created: audit(c,'voice.rule_learned',{'id':rule['id'],'source':'voice'})
+                    return {'zapisano' if created else 'juz_znam':rule['text']}
+            try: return await run_in_threadpool(learn)
+            except HTTPException as exc: return {'blad':str(exc.detail)[:160]}
+        async def zapomnij_zasade(args):
+            def forget():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    found=live_memory.find_rules(c,str(args.get('opis','')))
+                    if not found: return {'blad':'Nie znalazłem takiej zasady'}
+                    if len(found)>1: return {'kilka_pasuje':[r['text'] for r in found[:5]],'uwaga':'Zapytaj, którą usunąć.'}
+                    live_memory.delete_rule(c,found[0]['id']); audit(c,'voice.rule_forgotten',{'id':found[0]['id'],'source':'voice'})
+                    return {'usunieto':found[0]['text']}
+            return await run_in_threadpool(forget)
+        async def tryb_cichy(args):
+            tool=args.get('czynnosc'); silent=args.get('cicho')
+            if tool not in live_voice.SILENTABLE or not isinstance(silent,bool): return {'blad':'Po cichu można wykonywać: '+', '.join(live_voice.SILENTABLE)}
+            def change():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    tools=live_memory.set_silent(c,tool,silent,'voice')
+                    audit(c,'voice.silent_changed',{'tools':tools,'source':'voice'})
+                    return {'czynnosc':tool,'cicho':silent,'czynnosci_ciche':tools}
+            return await run_in_threadpool(change)
+        async def koniec_rozmowy(args):
+            return {'koniec':True}
+        return {'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
+                'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
                 'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu}
 
@@ -1591,9 +1663,21 @@ def create_app(db_path=None, api_key=None):
             if refusal is not None: return None,refusal[1]
         return principal,None
 
+    app.state.wake_listener_factory=None  # tests inject a fake; otherwise the local Whisper/VAD engine
+    app.state.live_time_scale=1.0  # tests shorten the silence and renewal timers
+    live_listeners=set()
+
+    async def make_listener():
+        factory=app.state.wake_listener_factory
+        if factory is not None: return factory()
+        state=wake.status()
+        if not state['available']: raise HTTPException(503,state['reason'])
+        return await run_in_threadpool(lambda: wake.Listener(wake.engine()))
+
     @app.websocket('/api/v1/voice/live')
     async def voice_live(websocket:WebSocket):
-        """Browser sends {type:auth,token} first, then binary PCM16 16 kHz frames and JSON {type:text|stop}."""
+        """Browser sends {type:auth,token,mode} first, then binary PCM16 16 kHz frames and JSON {type:text|stop|wake}.
+        mode: conversation (button), standby (wait for local „Jarvis”, then talk until silence), continuous (always open)."""
         origin=websocket.headers.get('origin')
         host=websocket.headers.get('host','')
         await websocket.accept()
@@ -1611,14 +1695,14 @@ def create_app(db_path=None, api_key=None):
         if principal is None:
             await run_in_threadpool(record_denial,'anonymous','WS','voice/live',401)
             return await refuse('unauthorized',reason)
+        mode=first.get('mode') if first.get('mode') in ('conversation','standby','continuous') else 'conversation'
         with db() as c: config,_=live_voice.load(c)
         if not config.enabled or not config.api_key:
             return await refuse('not_configured','Rozmowa na żywo nie jest skonfigurowana (Ustawienia → Głos → Rozmowa na żywo).')
-        if len(live_sessions)>=2:
+        if mode=='conversation' and len(live_sessions)>=2:
             return await refuse('busy','Trwają już dwie rozmowy na żywo.')
-        session_id=str(uuid.uuid4())
-        live_sessions.add(session_id)
-        provider=app.state.live_provider_factory(config)
+        if mode!='conversation' and len(live_listeners)>=2:
+            return await refuse('busy','JARVIS czuwa już na dwóch urządzeniach.')
         send_lock=asyncio.Lock()
         async def send_client(kind,payload):
             async with send_lock:
@@ -1626,57 +1710,168 @@ def create_app(db_path=None, api_key=None):
                 else: await websocket.send_json(payload)
         def log_event(event,detail):
             with db() as c: audit(c,event,detail)
-        session=None
-        try:
-            facts=await live_facts()
-            memory=await run_in_threadpool(live_memory_context,config)
-            await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory))
-            session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,config.max_minutes*60,audit=lambda e,d: log_event(e,d))
-            await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
-            await provider.send_text(live_voice.GREETING)
-            await run_in_threadpool(log_event,'voice.live_started',{'session':session_id,'model':config.model})
-            async def reader():
+        inbox=asyncio.Queue(maxsize=400)
+        def put(item):
+            if inbox.full():
+                try: inbox.get_nowait()  # drop the oldest frame rather than block the socket
+                except asyncio.QueueEmpty: pass
+            inbox.put_nowait(item)
+        async def reader():
+            try:
                 while True:
                     message=await websocket.receive()
-                    if message['type']=='websocket.disconnect': return
+                    if message['type']=='websocket.disconnect': break
                     if message.get('bytes') is not None:
-                        await session.from_client_audio(message['bytes'])
+                        put(('audio',message['bytes']))
                     elif message.get('text'):
                         try: data=json.loads(message['text'])
                         except ValueError: continue
                         if not isinstance(data,dict): continue
-                        if data.get('type')=='stop': return
-                        if data.get('type')=='text' and isinstance(data.get('text'),str): await session.from_client_text(data['text'])
-            tasks=[asyncio.create_task(reader()),asyncio.create_task(session.pump_provider())]
-            done,pending_tasks=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
-            for task in pending_tasks: task.cancel()
-            for task in done:
-                if task.exception() and not isinstance(task.exception(),(WebSocketDisconnect,RuntimeError)):
-                    log.warning('Live session task failed: %s',task.exception())
-        except HTTPException as exc:
-            try: await send_client('event',{'type':'error','code':'provider','message':str(exc.detail)})
-            except Exception: pass  # noqa: BLE001
-        except WebSocketDisconnect:
+                        if data.get('type')=='stop': break
+                        if data.get('type')=='text' and isinstance(data.get('text'),str): put(('text',data['text']))
+                        if data.get('type')=='wake': put(('wake',))
+                        if data.get('type')=='hangup': put(('hangup',))  # end this conversation, keep standby
+            except (WebSocketDisconnect,RuntimeError):
+                pass
+            finally:
+                put(('stop',))
+
+        async def converse(greet=True,preroll=None,first_text=None,idle=None,continuous=False,woken=False):
+            """One Gemini conversation; returns why it ended: stop, idle, ended, limit, error, renew."""
+            with db() as c:
+                config,_=live_voice.load(c); used=live_memory.usage_today(c)
+                rules=live_memory.rules_for_prompt(c); silent=live_memory.silent_tools(c)
+            if not config.enabled or not config.api_key:
+                await send_client('event',{'type':'error','code':'not_configured','message':'Rozmowa na żywo jest wyłączona w ustawieniach.'}); return 'stop'
+            limit=config.daily_minutes*60
+            if limit and used>=limit:
+                await send_client('event',{'type':'error','code':'limit','message':f'Wyczerpany dzienny limit rozmów ({config.daily_minutes} min). Zmienisz go w Ustawienia → Głos → Rozmowa na żywo.'})
+                return 'limit'
+            if len(live_sessions)>=2:
+                await send_client('event',{'type':'error','code':'busy','message':'Trwają już dwie rozmowy na żywo.'}); return 'error'
+            session_id=str(uuid.uuid4())
+            live_sessions.add(session_id)
+            provider=app.state.live_provider_factory(config)
+            session=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
+            try:
+                facts=await live_facts() if greet else {}
+                memory=await run_in_threadpool(live_memory_context,config)
+                await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
+                max_seconds=config.max_minutes*60
+                session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,10**9 if continuous else max_seconds,
+                                           audit=lambda e,d: log_event(e,d),silent=silent)
+                await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'mode':mode,
+                                           'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
+                if greet: await provider.send_text(live_voice.GREETING)
+                if preroll:
+                    for offset in range(0,len(preroll),32000):
+                        await session.from_client_audio(preroll[offset:offset+32000])
+                if first_text: await session.from_client_text(first_text)
+                elif woken and not preroll: await provider.send_text('(Właściciel wywołał Cię przyciskiem. Odpowiedz jednym słowem: „Słucham?”)')
+                await run_in_threadpool(log_event,'voice.live_started',{'session':session_id,'model':config.model,'mode':mode})
+                pump=asyncio.create_task(session.pump_provider())
+                try:
+                    while True:
+                        if pump.done():
+                            why='ended'; break
+                        try: item=await asyncio.wait_for(inbox.get(),0.25)
+                        except asyncio.TimeoutError: item=None
+                        if item is not None:
+                            if item[0]=='stop': why='stop'; break
+                            if item[0]=='hangup': why='idle' if mode=='standby' else 'stop'; break
+                            if item[0]=='audio': await session.from_client_audio(item[1])
+                            elif item[0]=='text': await session.from_client_text(item[1])
+                        now=time.monotonic()
+                        if session.end_requested and not session.muted and now-session.last_activity>1.5:
+                            why='idle' if mode=='standby' else 'stop'; break  # goodbye said; back to standby
+                        if idle and now-session.last_activity>idle*scale:
+                            why='idle'; break
+                        if limit and used+(now-started)>=limit:
+                            await send_client('event',{'type':'error','code':'limit','message':f'Wyczerpany dzienny limit rozmów ({config.daily_minutes} min).'})
+                            why='limit'; break
+                        if continuous and now-started>max_seconds*scale:
+                            why='renew'; break  # a new record every max_minutes; the conversation goes on
+                finally:
+                    pump.cancel()
+                    if pump.done() and not pump.cancelled() and pump.exception() and not isinstance(pump.exception(),(WebSocketDisconnect,RuntimeError)):
+                        log.warning('Live session pump failed: %s',pump.exception())
+            except HTTPException as exc:
+                why='error'
+                try: await send_client('event',{'type':'error','code':'provider','message':str(exc.detail)})
+                except Exception: pass  # noqa: BLE001
+            except (WebSocketDisconnect,RuntimeError):
+                why='stop'
+            finally:
+                live_sessions.discard(session_id)
+                await provider.close()
+                summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
+                await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,'reason':why,**summary})
+                def count():
+                    with db() as c: live_memory.add_usage(c,time.monotonic()-started)
+                await run_in_threadpool(count)
+                if session is not None and config.remember_calls and (session.transcript or session.tool_log):
+                    try:
+                        transcript=await run_in_threadpool(save_call,session_id,principal.username or 'właściciel (klucz)',config,session)
+                        summary['call_id']=session_id
+                        if config.summaries:
+                            job=asyncio.create_task(summarize_call(session_id,config,transcript,list(session.tool_log)))
+                            summary_jobs.add(job); job.add_done_callback(summary_jobs.discard)
+                        else:
+                            await run_in_threadpool(lambda: store_auto(session_id,'Podsumowania wyłączone'))
+                    except Exception as exc:  # noqa: BLE001 - saving must never break closing the socket
+                        log.warning('Saving the live call failed: %s',exc)
+                try: await send_client('event',{'type':'ended','reason':why,**summary})
+                except Exception: pass  # noqa: BLE001 - client already gone
+            return why
+
+        async def standby(listener):
+            """Wait for „Jarvis” on this computer. Returns the trigger or None when the client stops."""
+            while True:
+                item=await inbox.get()
+                if item[0]=='stop': return None
+                if item[0]=='wake': return {'how':'manual','heard':'','pcm':None,'text':None}
+                if item[0]=='text' and item[1].strip(): return {'how':'text','heard':item[1].strip()[:200],'pcm':None,'text':item[1]}
+                if item[0]!='audio' or not item[1] or len(item[1])%2 or len(item[1])>live_voice.MAX_AUDIO_CHUNK: continue
+                for segment in listener.feed(item[1]):
+                    heard=await run_in_threadpool(listener.transcribe,segment)
+                    if wake.is_wake(heard):
+                        return {'how':'voice','heard':heard[:200],'pcm':wake.floats_to_pcm16(segment),'text':None}
+
+        reader_task=asyncio.create_task(reader())
+        listener_id=None
+        try:
+            if mode=='conversation':
+                await converse(greet=True)
+            elif mode=='continuous':
+                listener_id=str(uuid.uuid4()); live_listeners.add(listener_id)
+                first_round=True
+                while await converse(greet=first_round,continuous=True)=='renew':
+                    first_round=False
+            else:
+                try:
+                    listener=await make_listener()
+                except HTTPException as exc:
+                    await send_client('event',{'type':'error','code':'wake_unavailable','message':str(exc.detail)})
+                    return
+                listener_id=str(uuid.uuid4()); live_listeners.add(listener_id)
+                await run_in_threadpool(log_event,'voice.standby_started',{})
+                while True:
+                    await send_client('event',{'type':'standby','follow_up_seconds':config.follow_up_seconds})
+                    trigger=await standby(listener)
+                    if trigger is None: break
+                    await send_client('event',{'type':'wake','how':trigger['how'],'heard':trigger['heard']})
+                    await run_in_threadpool(log_event,'voice.woken',{'how':trigger['how']})
+                    with db() as c: config,_=live_voice.load(c)
+                    why=await converse(greet=False,preroll=trigger['pcm'],first_text=trigger['text'],idle=config.follow_up_seconds,woken=True)
+                    if why=='stop': break
+                    listener.reset()
+                await run_in_threadpool(log_event,'voice.standby_ended',{})
+        except (WebSocketDisconnect,RuntimeError):
             pass
         finally:
-            live_sessions.discard(session_id)
-            await provider.close()
-            summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
-            await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,**summary})
-            if session is not None and config.remember_calls and (session.transcript or session.tool_log):
-                try:
-                    transcript=await run_in_threadpool(save_call,session_id,principal.username or 'właściciel (klucz)',config,session)
-                    summary['call_id']=session_id
-                    if config.summaries:
-                        job=asyncio.create_task(summarize_call(session_id,config,transcript,list(session.tool_log)))
-                        summary_jobs.add(job); job.add_done_callback(summary_jobs.discard)
-                    else:
-                        await run_in_threadpool(lambda: store_auto(session_id,'Podsumowania wyłączone'))
-                except Exception as exc:  # noqa: BLE001 - saving must never break closing the socket
-                    log.warning('Saving the live call failed: %s',exc)
-            try:
-                await websocket.send_json({'type':'ended',**summary})
-                await websocket.close()
+            if listener_id: live_listeners.discard(listener_id)
+            reader_task.cancel()
+            try: await websocket.close()
             except Exception: pass  # noqa: BLE001 - client already gone
 
     async def parts_reply():

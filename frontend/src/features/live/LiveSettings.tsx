@@ -6,7 +6,9 @@ import { FieldLabel } from '../../components/HelpTip'
 interface Config {
   enabled: boolean; provider: 'gemini'; api_key: string; api_key_set?: boolean; model: string; voice: string; max_minutes: number; instructions: string
   remember_calls?: boolean; keep_transcripts?: boolean; retention_days?: number; summaries?: boolean; summary_model?: string; context_calls?: number
+  listen_mode?: 'button' | 'wake' | 'continuous'; follow_up_seconds?: number; daily_minutes?: number
 }
+interface Wake { available: boolean; reason: string }
 
 const SECRET_MASK = '••••••••'
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -22,6 +24,8 @@ export function LiveSettings({ credential, onUnauthorized }: { credential: strin
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [wake, setWake] = useState<Wake | null>(null)
+  const [used, setUsed] = useState<number | null>(null)
   const fail = (failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 401) { onUnauthorized(); return }
     const detail = failure instanceof ApiError ? failure.detail ?? '' : ''
@@ -32,6 +36,8 @@ export function LiveSettings({ credential, onUnauthorized }: { credential: strin
     apiRequest('/api/v1/config/live-voice', controller.signal, credential).then(value => {
       if (!object(value) || !object(value.config) || !Number.isSafeInteger(value.revision)) throw new ApiError(null, 'response')
       setDraft(value.config as unknown as Config); setRevision(value.revision as number)
+      if (object(value.wake)) setWake(value.wake as unknown as Wake)
+      if (typeof value.used_today_minutes === 'number') setUsed(value.used_today_minutes)
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -63,6 +69,23 @@ export function LiveSettings({ credential, onUnauthorized }: { credential: strin
     </div>
     <div className="form-field"><FieldLabel htmlFor="live-notes" help="Krótkie wskazówki dla JARVIS-a, np. jak ma się do Ciebie zwracać albo czego nie robić. Nie mogą znieść zasad bezpieczeństwa (np. potwierdzania ruchu bramy).">Twoje wskazówki dla JARVIS-a</FieldLabel>
       <textarea id="live-notes" rows={3} maxLength={1500} value={draft.instructions} disabled={busy} placeholder="np. Mów do mnie Endi. Odpowiadaj krótko." onChange={event => setDraft({ ...draft, instructions: event.target.value })} /></div>
+    {draft.listen_mode !== undefined && <fieldset className="settings-fieldset">
+      <legend>Jak JARVIS słucha</legend>
+      <label className="voice-check"><input type="radio" name="listen-mode" checked={draft.listen_mode === 'wake'} disabled={busy} onChange={() => setDraft({ ...draft, listen_mode: 'wake' })} />
+        Czuwanie — budzi się na „Jarvis” (zalecane; czekanie nic nie kosztuje, słowo rozpoznaje ten komputer)</label>
+      {draft.listen_mode === 'wake' && wake && !wake.available && <p className="form-error" role="alert">{wake.reason}</p>}
+      <label className="voice-check"><input type="radio" name="listen-mode" checked={draft.listen_mode === 'continuous'} disabled={busy} onChange={() => setDraft({ ...draft, listen_mode: 'continuous' })} />
+        Ciągłe słuchanie — rozmowa otwarta cały czas, Gemini sam ocenia, co jest do niego (płatne za każdą minutę)</label>
+      <label className="voice-check"><input type="radio" name="listen-mode" checked={draft.listen_mode === 'button'} disabled={busy} onChange={() => setDraft({ ...draft, listen_mode: 'button' })} />
+        Przycisk — rozmowa tylko po kliknięciu</label>
+      <div className="gate-grid">
+        <div className="form-field"><FieldLabel htmlFor="live-follow" help="Po tylu sekundach bez odpowiedzi JARVIS-a rozmowa się kończy i JARVIS wraca do czuwania. Możesz też powiedzieć „dzięki, to wszystko”.">Powrót do czuwania po (s)</FieldLabel>
+          <input id="live-follow" type="number" min={10} max={300} value={draft.follow_up_seconds} disabled={busy || draft.listen_mode !== 'wake'} onChange={event => setDraft({ ...draft, follow_up_seconds: Number(event.target.value) })} /></div>
+        <div className="form-field"><FieldLabel htmlFor="live-daily" help="Ochrona przed kosztami: po tylu minutach rozmów dziennie JARVIS przestaje łączyć się z Google do północy. 0 = bez limitu.">Dzienny limit rozmów (min)</FieldLabel>
+          <input id="live-daily" type="number" min={0} max={1440} value={draft.daily_minutes} disabled={busy} onChange={event => setDraft({ ...draft, daily_minutes: Number(event.target.value) })} /></div>
+      </div>
+      {used !== null && <p className="workshop-caption">Dziś: {used} min rozmów{draft.daily_minutes ? ` z ${draft.daily_minutes}` : ''}.</p>}
+    </fieldset>}
     {draft.remember_calls !== undefined && <fieldset className="settings-fieldset">
       <legend>Pamięć rozmów</legend>
       <label className="voice-check"><input type="checkbox" checked={draft.remember_calls} disabled={busy} onChange={event => setDraft({ ...draft, remember_calls: event.target.checked })} />Zapisuj notatki z rozmów (Głos → Historia rozmów)</label>

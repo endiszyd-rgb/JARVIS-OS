@@ -46,3 +46,25 @@ it('saves the conversation memory options', async () => {
   await user.click(screen.getByLabelText('Zapisuj notatki z rozmów (Głos → Historia rozmów)'))
   expect(screen.getByLabelText('Twórz podsumowanie: auta, usterki, ustalenia, zadania')).toBeDisabled()
 })
+
+it('chooses standby, follow-up time and the daily limit, and warns when the wake models are missing', async () => {
+  const saved: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, options: RequestInit = {}) => {
+    if (options.method === 'PUT') { const body = JSON.parse(String(options.body)); saved.push(body.config); return json({ config: body.config, revision: 2 }) }
+    return json({ config: { enabled: true, provider: 'gemini', api_key: '••••••••', api_key_set: true, model: 'gemini-3.8-live', voice: 'Charon', max_minutes: 30, instructions: '',
+      listen_mode: 'button', follow_up_seconds: 40, daily_minutes: 120 }, revision: 1, voices: [], wake: { available: false, reason: 'Brak modeli słowa „Jarvis”.' }, used_today_minutes: 12.5 })
+  }))
+  const user = userEvent.setup()
+  render(<LiveSettings credential="token" onUnauthorized={vi.fn()} />)
+  expect(await screen.findByText('Dziś: 12.5 min rozmów z 120.')).toBeInTheDocument()
+  expect(screen.getByLabelText('Powrót do czuwania po (s)')).toBeDisabled()
+  await user.click(screen.getByLabelText(/Czuwanie — budzi się na „Jarvis”/))
+  expect(screen.getByRole('alert')).toHaveTextContent('Brak modeli słowa „Jarvis”.')
+  const follow = screen.getByLabelText('Powrót do czuwania po (s)')
+  await user.clear(follow); await user.type(follow, '60')
+  const daily = screen.getByLabelText('Dzienny limit rozmów (min)')
+  await user.clear(daily); await user.type(daily, '90')
+  await user.click(screen.getByRole('button', { name: 'Zapisz' }))
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0]).toMatchObject({ listen_mode: 'wake', follow_up_seconds: 60, daily_minutes: 90, api_key: '••••••••' })
+})

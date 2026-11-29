@@ -43,6 +43,8 @@ python-multipart==0.0.32
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1
+sherpa-onnx==2.0.3
+sherpa-onnx-core==2.0.3
 sse-starlette==2.3.6
 starlette==0.46.2
 tinytuya==1.21.1
