@@ -5,6 +5,7 @@ The full install (systemd, crash restart, backup, import, update, rollback) runs
 """
 from pathlib import Path
 import importlib.util
+import os
 import re
 import shutil
 import sqlite3
@@ -14,6 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RPI = ROOT / 'scripts' / 'rpi'
+# The Pi scripts run on Linux; Windows CI checks only the static guarantees.
+posix_only = pytest.mark.skipif(os.name == 'nt', reason='bash scripts for the Raspberry Pi run on Linux')
 
 
 def load_builder():
@@ -32,7 +35,7 @@ def render(unit):
 
 def test_builder_reads_the_app_version_and_targets_the_pi():
     builder = load_builder()
-    assert builder.version() == re.search(r"version='([\d.]+)'", (ROOT / 'jarvis' / 'main.py').read_text()).group(1)
+    assert builder.version() == re.search(r"version='([\d.]+)'", (ROOT / 'jarvis' / 'main.py').read_text(encoding='utf-8')).group(1)
     pi = builder.TARGETS['aarch64']
     assert re.match(pi['runtime'], 'cpython-3.12.12+20261105-aarch64-unknown-linux-gnu-install_only.tar.gz')
     assert not re.match(pi['runtime'], 'cpython-3.13.9+20261105-aarch64-unknown-linux-gnu-install_only.tar.gz')
@@ -60,6 +63,7 @@ def test_builder_extracts_safely(tmp_path):
     assert not (tmp_path / 'escape.txt').exists()
 
 
+@posix_only
 def test_scripts_are_valid_bash_and_executable():
     for script in (RPI / 'install.sh', RPI / 'backup.sh', ROOT / 'scripts' / 'rpi_ci_check.sh'):
         subprocess.run(['bash', '-n', str(script)], check=True)
@@ -90,6 +94,7 @@ def test_units_have_no_unreplaced_placeholders():
         assert unit in installer
 
 
+@posix_only
 @pytest.mark.skipif(not shutil.which('systemd-analyze'), reason='systemd-analyze not installed')
 def test_units_pass_systemd_verify(tmp_path):
     for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
@@ -100,6 +105,7 @@ def test_units_pass_systemd_verify(tmp_path):
     assert not problems, result.stderr
 
 
+@posix_only
 @pytest.mark.skipif(not shutil.which('sqlite3'), reason='sqlite3 command not installed')
 def test_backup_script_makes_single_file_copies_and_rotates(tmp_path):
     db = tmp_path / 'jarvis.db'
@@ -120,6 +126,7 @@ def test_backup_script_makes_single_file_copies_and_rotates(tmp_path):
             assert connection.execute('SELECT text FROM owner_tasks').fetchone()[0] == 'wymienić klocki'
 
 
+@posix_only
 def test_backup_script_without_database_is_a_no_op(tmp_path):
     result = subprocess.run([str(RPI / 'backup.sh'), str(tmp_path / 'missing.db'), str(tmp_path / 'b'), '3'], capture_output=True, text=True)
     assert result.returncode == 0 and not (tmp_path / 'b').exists()
