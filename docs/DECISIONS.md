@@ -147,3 +147,12 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - Publiczny adres dla Twilio: Tailscale Funnel albo Cloudflare Tunnel; polityka dostępu zdalnego bez zmian — z tunelu przechodzą tylko podpisane webhooki.
 - Siri nie obsługuje polskiego (stan z października 2026), więc wywołanie po angielsku, treść po polsku.
 
+
+## 2026-11-29 — JARVIS na Raspberry Pi jako serwer całodobowy (0.24.0)
+
+- Problem właściciela: po wyłączeniu komputera JARVIS przestaje działać (Siri, telefon przez Twilio, brama, zadania). Decyzja właściciela: serwer na Raspberry Pi 3B+, który ma; AutoLogika trzyma dane w Supabase.
+- Paczka offline zamiast instalacji z internetu na Raspberry: CPython 3.12 z python-build-standalone (Raspberry Pi OS ma 3.11 albo 3.13, a 3.13 nie ma `audioop` potrzebnego Wyoming i telefonowi), gotowe koła aarch64 (nic nie kompiluje się na 1 GB RAM), go2rtc arm64; wszystko sprawdzane SHA-256 publikowanym przez GitHuba. Budowa i test na natywnym runnerze arm64 (`ubuntu-24.04-arm`), bez emulacji.
+- Układ jak przy aktualizacjach systemowych: `/opt/jarvis-os/releases/<wersja>` + dowiązania `current`/`previous` (powrót jedną komendą), dane w `/var/lib/jarvis`, ustawienia w `/etc/jarvis/jarvis.env` (640, root:jarvis), usługa jako użytkownik `jarvis` tylko na 127.0.0.1 z ograniczeniami systemd. Kopia bazy przed każdą aktualizacją i importem oraz co noc.
+- Dostęp przez Tailscale (Serve dla panelu i Siri, Funnel tylko dla podpisanych webhooków Twilio) — bez zmian w polityce dostępu zdalnego: z tunelu konto z 2FA, klucz właściciela tylko lokalnie (pierwsza konfiguracja przez `ssh -L`).
+- Przeniesienie z Windows = plik bazy + `.env` (klucz właściciela, ustawienia integracji); ścieżki Windows nie przechodzą. Dwa działające JARVIS-y to dwie pamięci — instrukcja każe wyłączyć autostart na komputerze.
+- Poza zakresem 0.24.0: czuwanie „Jarvis” na Raspberry Pi 3B+ (Whisper za ciężki — zostaje na komputerze jako przyszła „satelita”), odczyt AutoLogiki prosto z Supabase (wymaga od właściciela dostępu tylko do odczytu; produkcyjnej bazy nie zmieniamy). Do tego czasu JARVIS czyta AutoLogikę z serwera mobilnego na komputerze w sieci warsztatu.

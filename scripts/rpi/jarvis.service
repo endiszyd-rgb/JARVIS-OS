@@ -1,0 +1,45 @@
+[Unit]
+Description=JARVIS OS — asystent warsztatu
+Documentation=file://@PREFIX@/current/app/docs/RASPBERRY-PI.md
+Wants=network-online.target
+After=network-online.target
+# do not restart forever in a tight loop after a broken update
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=jarvis
+Group=jarvis
+EnvironmentFile=@ETC@/jarvis.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=@DATA@
+ExecStart=@PREFIX@/current/venv/bin/python -m uvicorn jarvis.main:app --app-dir @PREFIX@/current/app --host 127.0.0.1 --port @PORT@ --no-proxy-headers --no-access-log --timeout-graceful-shutdown 8
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+# hardening: JARVIS writes only its data folder
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=@DATA@
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

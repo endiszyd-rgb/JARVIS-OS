@@ -1,0 +1,8 @@
+[Unit]
+Description=JARVIS OS — nocna kopia bazy
+
+[Service]
+Type=oneshot
+User=jarvis
+Group=jarvis
+ExecStart=@PREFIX@/backup.sh @DATA@/jarvis.db @DATA@/backups 14
