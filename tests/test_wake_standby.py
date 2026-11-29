@@ -381,8 +381,8 @@ def test_schema_17_migration_keeps_calls_and_adds_rules_with_a_backup(tmp_path):
         assert [t['text'] for t in c.get('/api/v1/tasks', headers=OWNER).json()['tasks']] == ['Zamówić olej']
         assert c.get('/api/v1/config/live-voice', headers=OWNER).json()['config']['listen_mode'] == 'button'
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
-    backups = list((tmp_path / 'backups').glob('before-schema17-*.sqlite3'))
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+    backups = list((tmp_path / 'backups').glob('before-schema18-*.sqlite3'))
     assert len(backups) == 1
 
 

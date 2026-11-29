@@ -413,12 +413,12 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 - **Blokady / dalsze kroki:** test właściciela z kluczem Google i własnym głosem w warsztacie; Etap 3 (Twilio, M7.4), Etap 4 (terminarz AutoLogiki).
 
 #### M7.4 — Połączenia przychodzące/wychodzące tylko gdy konto i dokumentacja potwierdzą możliwość; fallback tekstowy.
-- **Status:** TODO
-- **Rozpoczęto / aktualizacja UTC:** —
+- **Status:** IN_PROGRESS
+- **Rozpoczęto / aktualizacja UTC:** 2026-11-29
 - **Kryterium akceptacji:** działająca, udokumentowana implementacja lub potwierdzony audyt; testy adekwatne do zadania.
-- **Wykonano / dowody (pliki, commit):** —
-- **Testy (komenda, wynik):** NOT_RUN
-- **Blokady / dalsze kroki:** —
+- **Wykonano / dowody (pliki, commit):** 0.23.0 na polecenie właściciela („wprowadź a i b”): połączenia przychodzące od właściciela przez Twilio — `jarvis/phone.py` (konfiguracja, podpis `X-Twilio-Signature`, PIN DTMF, TwiML `<Connect><Stream>`, μ-law 8 kHz ⇄ PCM 16/24 kHz, jednorazowy token strumienia), endpointy `/webhooks/twilio/call`, `/webhooks/twilio/call/pin`, WS `/webhooks/twilio/call/stream` w `jarvis/main.py`, inni dzwoniący przełączani na numer właściciela albo komunikat; panel Ustawienia → Telefon (`frontend/src/features/phone/PhoneSettings.tsx`). Fallback tekstowy: Siri z pełnym asystentem (`jarvis/text_agent.py`, zakres `assistant:use`). Opis: `docs/ZADZWON-DO-JARVISA.md`, `docs/PYTANIA-BEZ-RAK.md`. Połączenia wychodzące: nie (Etap 5).
+- **Testy (komenda, wynik):** 2026-11-29 pytest `tests/test_phone_calls.py` (konfiguracja, podpisy, PIN, przełączanie, strumień audio w obie strony z narzędziami, brama tylko z PIN-em, jednorazowy token, rozłączenie po pożegnaniu) i `tests/test_phone_assistant.py` PASS; symulacja Twilio na prawdziwym serwerze z nagłówkami tunelu (webhook 200, API panelu 403, audio w obie strony, narzędzie, zapis rozmowy) PASS. Prawdziwe konto Twilio, numer i sieć komórkowa NOT_RUN.
+- **Blokady / dalsze kroki:** konto Twilio, numer, publiczny adres (Tailscale Funnel/Cloudflare) i test właściciela; połączenia wychodzące (Etap 5).
 
 #### M7.5 — Asystent klienta: intencje, zgłoszenia, eskalacja pilna, godziny dostępności i reguły przekierowań; oddzielny adapter GSM/SIP w przyszłości.
 - **Status:** TODO

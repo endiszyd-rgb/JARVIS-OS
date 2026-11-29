@@ -1,4 +1,4 @@
-# Pytania bez rąk: Siri + słuchawka (0.19.0)
+# Pytania bez rąk: Siri + słuchawka (0.19.0, pełny asystent od 0.23.0)
 
 Cel: przy aucie powiedzieć „Hej Siri, Jarvis”, zapytać o moment dokręcania albo powiedzieć „brama” i usłyszeć odpowiedź w słuchawce — bez odrywania się od pracy.
 
@@ -27,6 +27,12 @@ Wymaga konta z 2FA (*Moje konto*) i Tailscale (instrukcja: [DOSTEP-ZDALNY.md](DO
 2. *Moje konto → Telefon i Siri* → nazwa „iPhone” → **Dodaj telefon**. Pokazuje się **adres** i **klucz** — tylko raz.
 3. Klucz telefonu działa wyłącznie dla pytań (`/api/v1/voice/ask`) i bramy (`/api/v1/devices/gate/command`); nie otworzy ustawień, kamer, pamięci ani rozmów. Usunięcie telefonu w *Moje konto* albo reset/wyłączenie 2FA konta od razu go unieważnia. Klucz jest zapisany w bazie jako SHA-256.
 
+## 2a. Pełny asystent (0.23.0)
+
+Przy dodawaniu telefonu (albo później, przełącznikiem przy telefonie w *Moje konto → Telefon i Siri*) zaznacz **pełny asystent**. Wtedy pytanie z Siri trafia do tego samego JARVIS-a co rozmowa w warsztacie: zadania („zapisz, żebym…”, „co mam do zrobienia?”), pamięć („co mówiliśmy o Jeepie?”), zlecenia AutoLogiki (odczyt), nauczone zasady, „zapamiętaj…”, pytania z internetu. Odpowiada Gemini `gemini-3.8-flash` (model podsumowań z Ustawienia → Głos) tym samym kluczem Google co rozmowa na żywo, z wywołaniami narzędzi (maks. 5 kroków, 25 s); JARVIS pamięta wątek z tego telefonu przez 15 minut, a cały wątek jest jedną notatką w *Historii rozmów* (kanał „siri”). „Brama” i „tak” nadal idą osobną, deterministyczną ścieżką — nigdy przez model. Bez klucza Google telefon wraca do odpowiedzi z internetu. Pełnego asystenta może dać tylko konto właściciela; klucze sprzed 0.23.0 mają go wyłączonego. Skrót na iPhonie się nie zmienia.
+
+Siri nie obsługuje jeszcze polskiego — wywołaj skrót po angielsku („Hey Siri, Jarvis”), a w akcji *Dyktuj tekst* ustaw język polski. Pełna rozmowa na żywo przez telefon: [ZADZWON-DO-JARVISA.md](ZADZWON-DO-JARVISA.md).
+
 ## 3. Skrót „Jarvis” w aplikacji Skróty
 
 1. **Skróty** → **+** → nazwa **Jarvis**.
@@ -35,7 +41,7 @@ Wymaga konta z 2FA (*Moje konto*) i Tailscale (instrukcja: [DOSTEP-ZDALNY.md](DO
 4. **Pobierz wartość ze słownika** — klucz `speech`, słownik = *Zawartość URL*.
 5. **Mów tekst** — *Wartość słownika*.
 
-Użycie: „Hej Siri, Jarvis” → (sygnał) → „moment dokręcania śrub koła Golf 7” albo „brama”. Przy włączonym „Pytaj czy na pewno” JARVIS odpowie „Uruchomić bramę? Powiedz tak” — wtedy jeszcze raz „Hej Siri, Jarvis” → „tak”.
+Użycie: „Hey Siri, Jarvis” → (sygnał) → „moment dokręcania śrub koła Golf 7” albo „brama”. Przy włączonym „Pytaj czy na pewno” JARVIS odpowie „Uruchomić bramę? Powiedz tak” — wtedy jeszcze raz „Hej Siri, Jarvis” → „tak”.
 
 Odpowiedź API: `{"speech": "...", "kind": "answer|command|error", "sources": [{"title","url"}]}`. Błędy (brak klucza, odrzucony klucz, brak internetu, limit 15 pytań/minutę) wracają jako zdanie do przeczytania (HTTP 200), żeby Siri zawsze coś powiedziała.
 
