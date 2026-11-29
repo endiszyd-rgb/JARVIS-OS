@@ -139,3 +139,11 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - „Na każde zdanie odpowiada, chyba że go nauczę” = zasady w instrukcji (`naucz_sie`) + tryb cichy dla czynności wymuszany przez serwer (wyciszenie odpowiedzi po udanej czynności). Błąd i prośba o potwierdzenie bramy są zawsze mówione; zasady nie znoszą potwierdzeń ani zasad twardych. Zgodnie z D18 zmiana zachowania z rozmowy trafia do ustawień widocznych i odwracalnych w panelu.
 - Ochrona kosztów: dzienny limit minut rozmów (domyślnie 120) dla wszystkich trybów.
 
+## 2026-11-29 — JARVIS w słuchawkach: Siri z pełnym asystentem i dzwonienie (0.23.0)
+
+- Właściciel poprosił o oba warianty: **A** — skrót Siri dostaje te same narzędzia co rozmowa (agent tekstowy Gemini z wywołaniami funkcji, ten sam klucz Google); **B** — Etap 3: rozmowa telefoniczna przez Twilio Media Streams ⇄ Gemini Live.
+- A: opcja „pełny asystent” per klucz telefonu (nowy zakres `assistant:use`, tylko konto właściciela, domyślnie wyłączona dla starych kluczy). Brama i „tak” zostają poza modelem (ścieżka deterministyczna).
+- B: z JARVIS-em rozmawiają tylko numery właściciela; numer dzwoniącego da się podrobić, więc PIN z klawiatury jest zalecany, a brama przez telefon działa wyłącznie z PIN-em. Inni dzwoniący są przełączani na numer właściciela albo słyszą komunikat — bez rozmowy z modelem (tryb klienta to Etap 6, D: recepcja oddzielona od prywatnego asystenta).
+- Publiczny adres dla Twilio: Tailscale Funnel albo Cloudflare Tunnel; polityka dostępu zdalnego bez zmian — z tunelu przechodzą tylko podpisane webhooki.
+- Siri nie obsługuje polskiego (stan z października 2026), więc wywołanie po angielsku, treść po polsku.
+

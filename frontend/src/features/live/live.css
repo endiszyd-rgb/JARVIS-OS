@@ -57,3 +57,5 @@
 .live-off { margin-top: 4px; }
 .rule-item { grid-template-columns: minmax(0, 1fr) auto !important; }
 .rule-add { grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 10px; }
+.phone-webhook { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phone-webhook code { overflow-wrap: anywhere; }

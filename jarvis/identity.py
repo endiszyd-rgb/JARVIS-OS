@@ -120,6 +120,9 @@ def install(c):
         name TEXT NOT NULL, token_digest TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_used REAL,
         revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)))''')
     c.execute('CREATE INDEX IF NOT EXISTS identity_device_keys_user ON identity_device_keys(user_id)')
+    if 'assistant' not in [row[1] for row in c.execute('PRAGMA table_info(identity_device_keys)')]:
+        # 0.23.0: a phone key may use the full assistant (tasks, memory, AutoLogika read) — off for existing keys
+        c.execute('ALTER TABLE identity_device_keys ADD COLUMN assistant INTEGER NOT NULL DEFAULT 0 CHECK(assistant IN (0,1))')
 
 
 def _transaction(c):
@@ -467,6 +470,7 @@ def passkey_login(c, row, new_sign_count, ttl_seconds, now=None):
 # revoked together with the account's second factor.
 
 DEVICE_SCOPES = frozenset({'voice:ask', 'gate:control'})
+ASSISTANT_SCOPE = 'assistant:use'  # owner accounts only: the phone gets the same tools as the live conversation
 MAX_DEVICE_KEYS = 8
 DEVICE_NAME = re.compile(r'^[\w ąćęłńóśźżĄĆĘŁŃÓŚŹŻ.\'’-]{1,40}$')
 
@@ -476,7 +480,11 @@ def _device_scopes(role):
     return DEVICE_SCOPES if '*' in allowed else DEVICE_SCOPES & allowed
 
 
-def create_device_key(c, user_id, name, now=None):
+def _assistant_allowed(role):
+    return '*' in ROLES.get(role, frozenset())
+
+
+def create_device_key(c, user_id, name, now=None, assistant=False):
     _transaction(c)
     name = (name or '').strip()
     if not DEVICE_NAME.fullmatch(name):
@@ -488,20 +496,34 @@ def create_device_key(c, user_id, name, now=None):
         raise HTTPException(409, 'Enable two-factor authentication before adding a device key')
     if not _device_scopes(user['role']):
         raise HTTPException(403, 'This role cannot use device keys')
+    if assistant and not _assistant_allowed(user['role']):
+        raise HTTPException(403, 'Only the owner account can give a phone the full assistant')
     active = c.execute('SELECT COUNT(*) FROM identity_device_keys WHERE user_id=? AND revoked=0', (user['id'],)).fetchone()[0]
     if active >= MAX_DEVICE_KEYS:
         raise HTTPException(409, 'Too many device keys; revoke an unused one first')
     token = secrets.token_urlsafe(36)
     ident = str(uuid.uuid4())
-    c.execute('INSERT INTO identity_device_keys(id,user_id,name,token_digest,created) VALUES(?,?,?,?,?)',
-              (ident, user['id'], name, _token_digest(token), _now(now)))
-    return {'id': ident, 'name': name, 'token': token, 'scopes': sorted(_device_scopes(user['role']))}
+    c.execute('INSERT INTO identity_device_keys(id,user_id,name,token_digest,created,assistant) VALUES(?,?,?,?,?,?)',
+              (ident, user['id'], name, _token_digest(token), _now(now), int(bool(assistant))))
+    scopes = _device_scopes(user['role']) | ({ASSISTANT_SCOPE} if assistant else set())
+    return {'id': ident, 'name': name, 'token': token, 'scopes': sorted(scopes), 'assistant': bool(assistant)}
 
 
 def list_device_keys(c, user_id):
-    rows = _all(c, 'SELECT id,name,created,last_used FROM identity_device_keys WHERE user_id=? AND revoked=0 ORDER BY created',
+    rows = _all(c, 'SELECT id,name,created,last_used,assistant FROM identity_device_keys WHERE user_id=? AND revoked=0 ORDER BY created',
                 (str(user_id),))
-    return rows
+    return [{**row, 'assistant': bool(row['assistant'])} for row in rows]
+
+
+def set_device_assistant(c, user_id, ident, assistant):
+    _transaction(c)
+    user = _one(c, 'SELECT id,role FROM identity_users WHERE id=?', (str(user_id),))
+    if user is None:
+        raise HTTPException(404, 'Account missing')
+    if assistant and not _assistant_allowed(user['role']):
+        raise HTTPException(403, 'Only the owner account can give a phone the full assistant')
+    return c.execute('UPDATE identity_device_keys SET assistant=? WHERE id=? AND user_id=? AND revoked=0',
+                     (int(bool(assistant)), str(ident), user['id'])).rowcount == 1
 
 
 def revoke_device_key(c, user_id, ident):
@@ -514,7 +536,7 @@ def resolve_device_key(c, token, now=None):
     digest = _token_digest(token)
     if digest is None:
         return None
-    row = _one(c, '''SELECT k.id,k.last_used,u.username,u.role,u.enabled FROM identity_device_keys k
+    row = _one(c, '''SELECT k.id,k.last_used,k.assistant,u.username,u.role,u.enabled FROM identity_device_keys k
                     JOIN identity_users u ON u.id=k.user_id WHERE k.token_digest=? AND k.revoked=0''', (digest,))
     if row is None or not row['enabled'] or row['role'] not in ROLES or not _device_scopes(row['role']):
         return None
@@ -522,5 +544,6 @@ def resolve_device_key(c, token, now=None):
     if row['last_used'] is None or at - row['last_used'] > 300:  # coarse, to avoid a write per request
         c.execute('UPDATE identity_device_keys SET last_used=? WHERE id=?', (at, row['id']))
     # role 'device' on purpose: never is_owner, so the owner's "*" bypass in authenticate() cannot apply.
-    return Principal(id=row['id'], kind='device', role='device', scopes=_device_scopes(row['role']), username=row['username'])
+    scopes = _device_scopes(row['role']) | ({ASSISTANT_SCOPE} if row['assistant'] and _assistant_allowed(row['role']) else set())
+    return Principal(id=row['id'], kind='device', role='device', scopes=frozenset(scopes), username=row['username'])
 

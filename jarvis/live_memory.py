@@ -114,6 +114,18 @@ def record_call(c, *, call_id, channel, caller, started, ended, transcript, tool
                auto_summary(transcript, tools, ended - started), json.dumps({}), 'pending', ''))
 
 
+def update_call(c, call_id, *, ended, transcript, tools, keep_transcript):
+    """Extend a saved record (a Siri thread of several questions within 15 minutes)."""
+    row = c.execute('SELECT started FROM live_calls WHERE id=?', (call_id,)).fetchone()
+    if row is None:
+        return False
+    entries = [[role, text] for role, text in transcript if text.strip()][-STORED_TRANSCRIPT_ENTRIES:] if keep_transcript else []
+    c.execute('UPDATE live_calls SET ended=?,seconds=?,transcript=?,tools=?,summary=? WHERE id=?',
+              (ended, int(max(0, ended - row['started'])), json.dumps(entries, ensure_ascii=False), json.dumps(tools[-100:], ensure_ascii=False),
+               auto_summary(transcript, tools, ended - row['started']), call_id))
+    return True
+
+
 TOOL_LABELS = {'brama': 'brama', 'plan_dnia': 'plan dnia', 'czesci_do_zamowienia': 'części', 'pytanie_z_internetu': 'internet',
                'czas': 'czas', 'zapamietaj': 'zapamiętanie', 'szukaj_w_pamieci': 'pamięć', 'znajdz_zlecenie': 'szukanie zlecenia',
                'szczegoly_zlecenia': 'zlecenie', 'dodaj_zadanie': 'nowe zadanie', 'lista_zadan': 'zadania',

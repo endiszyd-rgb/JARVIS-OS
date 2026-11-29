@@ -59,7 +59,7 @@ describe('SiriKeys', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
       const path = String(input)
       if (path === '/api/v1/auth/device-keys' && options.method === 'POST') {
-        expect(JSON.parse(String(options.body))).toEqual({ name: 'iPhone Endi' })
+        expect(JSON.parse(String(options.body))).toEqual({ name: 'iPhone Endi', assistant: true })
         keys = [{ id: 'k1', name: 'iPhone Endi', created: 1_764_000_000, last_used: null }]
         return json({ id: 'k1', name: 'iPhone Endi', token: 'phone-token-shown-once-abcdefghijklmnop', scopes: ['gate:control', 'voice:ask'] })
       }
@@ -74,11 +74,29 @@ describe('SiriKeys', () => {
     await user.click(screen.getByRole('button', { name: 'Dodaj telefon' }))
     expect(await screen.findByText('phone-token-shown-once-abcdefghijklmnop')).toBeInTheDocument()
     expect(screen.getByText(window.location.origin + '/api/v1/voice/ask')).toBeInTheDocument()
-    expect(screen.getAllByText(/Hej Siri, Jarvis/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Hey Siri, Jarvis/).length).toBeGreaterThan(0)
     expect(screen.getByText(/jeszcze nie użyty/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Zapisałem — ukryj klucz' }))
     expect(screen.queryByText('phone-token-shown-once-abcdefghijklmnop')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Usuń telefon iPhone Endi' }))
     await waitFor(() => expect(screen.queryByText('iPhone Endi')).not.toBeInTheDocument())
+  })
+
+  it('turns the full assistant on and off for a phone', async () => {
+    let keys = [{ id: 'k1', name: 'iPhone', created: 1_764_000_000, last_used: null, assistant: false }]
+    const patches: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      if (String(input) === '/api/v1/auth/device-keys/k1' && options.method === 'PATCH') {
+        const body = JSON.parse(String(options.body)); patches.push(body); keys = [{ ...keys[0], assistant: body.assistant }]; return json({ id: 'k1', assistant: body.assistant })
+      }
+      return json({ keys })
+    }))
+    const user = userEvent.setup()
+    render(<SiriKeys credential={TOKEN} onUnauthorized={vi.fn()} mfaEnabled />)
+    const box = await screen.findByRole('checkbox', { name: 'pełny asystent' })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'pełny asystent' })).toBeChecked())
+    expect(patches).toEqual([{ assistant: true }])
   })
 })

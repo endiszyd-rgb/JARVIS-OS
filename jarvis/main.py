@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, phone
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -150,7 +150,7 @@ class Retention(Strict):
     dry_run: bool = True
 
 
-SCHEMA_VERSION = 17  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks; 17: learned rules, daily usage
+SCHEMA_VERSION = 18  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks; 17: learned rules, daily usage; 18: phone assistant flag
 
 
 class VoiceCommand(Strict):
@@ -189,7 +189,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.22.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.23.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:
@@ -272,6 +272,7 @@ def create_app(db_path=None, api_key=None):
         web_answer.install(c)
         live_voice.install(c)
         live_memory.install(c)
+        phone.install(c)
         c.execute('INSERT OR IGNORE INTO device_config VALUES(?,?,?,?)', ('voice', VoiceConfig().model_dump_json(), 0, time.time()))
         c.execute('PRAGMA user_version='+str(SCHEMA_VERSION))
         c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (Settings().model_dump_json(),))
@@ -1198,6 +1199,10 @@ def create_app(db_path=None, api_key=None):
 
     class DeviceKeyCreate(Strict):
         name:str=Field(min_length=1,max_length=40)
+        assistant:bool=False
+
+    class DeviceKeyPatch(Strict):
+        assistant:bool
 
     class WebAnswerUpdate(Strict):
         revision:int=Field(ge=0,strict=True)
@@ -1240,6 +1245,10 @@ def create_app(db_path=None, api_key=None):
             return {'speech':result['reply'],'kind':'command','sources':[]}
         if not ask_allowed(key):
             return {'speech':'Za dużo pytań naraz. Odczekaj minutę.','kind':'error','sources':[]}
+        if principal.is_owner or identity.ASSISTANT_SCOPE in principal.scopes:
+            reply=await assistant_answer(principal,key,text)
+            if reply is not None:
+                return reply
         with db() as c: config,_=web_answer.load(c)
         try:
             answer=await web_answer.ask(config,text,answer_history.get(key),transport=getattr(app.state,'web_answer_transport',None))
@@ -1249,6 +1258,69 @@ def create_app(db_path=None, api_key=None):
         answer_history.add(key,text,answer['speech'])
         with db() as c: audit(c,'voice.ask',{'chars':len(text),'searches':answer['searches'],'sources':len(answer['sources'])})
         return {'speech':answer['speech'],'kind':'answer','sources':answer['sources'],'model':answer['model'],'ai_generated':True}
+
+    phone_threads={}
+    app.state.text_agent_transport=None
+    THREAD_SECONDS=900
+
+    def save_thread(thread,config,principal_name):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            live_memory.purge(c,config.retention_days)
+            if thread['saved']:
+                live_memory.update_call(c,thread['id'],ended=time.time(),transcript=thread['transcript'],tools=thread['tools'],
+                                        keep_transcript=config.keep_transcripts)
+            else:
+                live_memory.record_call(c,call_id=thread['id'],channel='siri',caller=principal_name,started=thread['started'],ended=time.time(),
+                                        transcript=thread['transcript'],tools=thread['tools'],keep_transcript=config.keep_transcripts)
+                thread['saved']=True
+            live_memory.store_note(c,thread['id'],None,'')
+
+    async def assistant_answer(principal,key,text):
+        """Full JARVIS for one spoken question (Siri/AirPods). None → fall back to the internet-only answer."""
+        with db() as c:
+            config,_=live_voice.load(c); rules=live_memory.rules_for_prompt(c)
+        if not config.api_key:
+            return None
+        now=time.time()
+        for stale in [k for k,v in phone_threads.items() if now-v['last']>THREAD_SECONDS]: phone_threads.pop(stale,None)
+        thread=phone_threads.get(key)
+        if thread is None:
+            thread=phone_threads[key]={'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False}
+        tools=live_tools('phone:'+principal.id)
+        memory=await run_in_threadpool(live_memory_context,config)
+        system=live_voice.system_instruction(config,{},memory=memory,rules=rules)+'\n\n'+text_agent.PHONE_STYLE
+        async def run_tool(name,args):
+            handler=tools.get(name)
+            if handler is None or name in text_agent.EXCLUDED: return False,{'blad':'Nieznane narzędzie: '+name}
+            try:
+                result=await asyncio.wait_for(handler(args),25)
+            except asyncio.TimeoutError:
+                result={'blad':'Narzędzie nie odpowiedziało w czasie'}
+            except Exception as exc:  # noqa: BLE001 - a tool failure is told to the model, not raised to Siri
+                log.warning('Phone tool %s failed: %s',name,exc); result={'blad':'Błąd narzędzia'}
+            if not isinstance(result,dict): result={'wynik':result}
+            ok='blad' not in result
+            await run_in_threadpool(lambda: log_audit('voice.phone_tool',{'name':name,'ok':ok}))
+            return ok,result
+        try:
+            answer=await text_agent.ask(api_key=config.api_key,model=config.summary_model,system=system,history=thread['turns'],text=text,
+                                        tools_schema=live_voice.TOOLS,run_tool=run_tool,transport=app.state.text_agent_transport)
+        except HTTPException as exc:
+            await run_in_threadpool(lambda: log_audit('voice.phone_failed',{'status':exc.status_code,'detail':str(exc.detail)[:80]}))
+            return {'speech':'Nie mogę teraz odpowiedzieć: '+str(exc.detail)+'.','kind':'error','sources':[],'error':str(exc.detail)}
+        thread['turns']=(thread['turns']+[(text,answer['speech'])])[-6:]
+        thread['transcript']+= [('user',text),('jarvis',answer['speech'])]
+        thread['tools']=(thread['tools']+answer['tools'])[-100:]
+        thread['last']=time.time()
+        if config.remember_calls:
+            try: await run_in_threadpool(save_thread,thread,config,principal.username or 'telefon')
+            except Exception as exc: log.warning('Saving the phone thread failed: %s',exc)  # noqa: BLE001
+        await run_in_threadpool(lambda: log_audit('voice.phone_ask',{'chars':len(text),'tools':len(answer['tools']),'rounds':answer['rounds']}))
+        return {'speech':answer['speech'],'kind':'assistant','sources':[],'tools':[t['name'] for t in answer['tools']],'model':config.summary_model,'ai_generated':True}
+
+    def log_audit(event,detail):
+        with db() as c: audit(c,event,detail)
 
     @api.get('/config/web-answer',dependencies=[Depends(auth)])
     def web_answer_read():
@@ -1280,9 +1352,21 @@ def create_app(db_path=None, api_key=None):
             raise HTTPException(403,'Sign in with your two-factor code to add a phone key')
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            created=identity.create_device_key(c,principal.id,body.name)
-            audit(c,'identity.device_key_created',{'id':created['id'],'name':created['name']})
+            created=identity.create_device_key(c,principal.id,body.name,assistant=body.assistant)
+            audit(c,'identity.device_key_created',{'id':created['id'],'name':created['name'],'assistant':created['assistant']})
         return created
+
+    @api.patch('/auth/device-keys/{ident}')
+    def device_key_patch(ident:uuid.UUID,body:DeviceKeyPatch,principal=Depends(require('identity:self'))):
+        device_owner(principal)
+        if body.assistant and not principal.mfa:
+            raise HTTPException(403,'Sign in with your two-factor code to give a phone the full assistant')
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if not identity.set_device_assistant(c,principal.id,ident,body.assistant):
+                raise HTTPException(404,'Device key missing')
+            audit(c,'identity.device_key_assistant',{'id':str(ident),'assistant':body.assistant})
+        return {'id':str(ident),'assistant':body.assistant}
 
     @api.delete('/auth/device-keys/{ident}')
     def device_key_revoke(ident:uuid.UUID,principal=Depends(require('identity:self'))):
@@ -1873,6 +1957,190 @@ def create_app(db_path=None, api_key=None):
             reader_task.cancel()
             try: await websocket.close()
             except Exception: pass  # noqa: BLE001 - client already gone
+
+    # ---- Etap 3: the owner calls JARVIS on the phone (Twilio Media Streams ⇄ Gemini Live) ----
+    class PhoneUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    phone_tokens=phone.Tokens()
+    pin_tries=phone.PinTries()
+    app.state.phone_provider_factory=None  # tests; otherwise the live provider factory
+
+    @api.get('/config/phone',dependencies=[Depends(auth)])
+    def phone_read():
+        with db() as c: config,revision=phone.load(c)
+        return {'config':config.masked(),'revision':revision,'missing':config.ready(),
+                'webhook':(config.public_url+phone.CALL_PATH) if config.public_url else ''}
+
+    @api.put('/config/phone',dependencies=[Depends(auth)])
+    def phone_write(body:PhoneUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            config,revision=phone.save(c,body.config,body.revision)
+            audit(c,'phone.config_changed',{'revision':revision,'enabled':config.enabled,'owner_numbers':len(config.owner_numbers),
+                                            'pin':bool(config.pin),'forward':bool(config.forward_to)})
+        return {'config':config.masked(),'revision':revision,'missing':config.ready(),
+                'webhook':(config.public_url+phone.CALL_PATH) if config.public_url else ''}
+
+    def short_number(number):
+        return number[:3]+'…'+number[-3:] if len(number)>6 else '…'
+
+    def phone_owner_answer(params,config):
+        caller=params.get('From','')
+        with db() as c:
+            if caller not in config.owner_numbers:
+                audit(c,'phone.other_caller',{'forwarded':bool(config.forward_to),'from':short_number(caller)})
+                return phone.other_caller(config)
+            live,_=live_voice.load(c); used=live_memory.usage_today(c)
+            audit(c,'phone.owner_call',{'pin':bool(config.pin)})
+        if not live.enabled or not live.api_key:
+            return phone.unavailable(config,'JARVIS nie ma włączonej rozmowy na żywo.')
+        if live.daily_minutes and used>=live.daily_minutes*60:
+            return phone.unavailable(config,'Wyczerpany dzienny limit rozmów z JARVIS-em.')
+        if config.pin:
+            return phone.ask_pin(config)
+        return phone.connect(config,phone_tokens.issue(params['CallSid'],caller),caller)
+
+    async def twilio_form(request,path):
+        if request.headers.get('content-type','').split(';')[0].lower()!='application/x-www-form-urlencoded':
+            raise HTTPException(415,'Form encoded request required')
+        with db() as c: config,_=phone.load(c)
+        return config,phone.verify(config,path,await request.body(),request.headers.get('x-twilio-signature'),request.scope.get('query_string',b''))
+
+    @app.post(phone.CALL_PATH)
+    async def twilio_call(request:Request):
+        config,params=await twilio_form(request,phone.CALL_PATH)
+        return Response(await run_in_threadpool(phone_owner_answer,params,config),media_type='application/xml')
+
+    @app.post(phone.PIN_PATH)
+    async def twilio_pin(request:Request):
+        config,params=await twilio_form(request,phone.PIN_PATH)
+        caller=params.get('From','')
+        if caller not in config.owner_numbers:
+            return Response(phone.other_caller(config),media_type='application/xml')
+        if phone.pin_ok(config,params.get('Digits')):
+            with db() as c: audit(c,'phone.pin_ok',{})
+            return Response(phone.connect(config,phone_tokens.issue(params['CallSid'],caller),caller),media_type='application/xml')
+        tries=pin_tries.fail(params['CallSid'])
+        with db() as c: audit(c,'phone.pin_failed',{'tries':tries})
+        if tries>=phone.MAX_PIN_TRIES:
+            return Response(phone.twiml(phone.say('Zbyt wiele prób. Do usłyszenia.'),'<Hangup/>'),media_type='application/xml')
+        return Response(phone.ask_pin(config,again=True),media_type='application/xml')
+
+    @app.websocket(phone.STREAM_PATH)
+    async def twilio_stream(websocket:WebSocket):
+        """Twilio Media Stream of an accepted owner call: one Gemini Live conversation until the caller hangs up."""
+        await websocket.accept()
+        with db() as c: config,_=phone.load(c)
+        start=None
+        try:
+            for _ in range(4):
+                message=await asyncio.wait_for(websocket.receive_json(),10)
+                if isinstance(message,dict) and message.get('event')=='start':
+                    start=message.get('start') if isinstance(message.get('start'),dict) else {}
+                    break
+        except Exception:  # noqa: BLE001 - not a Twilio stream
+            start=None
+        granted=phone_tokens.take((start or {}).get('customParameters',{}).get('token') if isinstance((start or {}).get('customParameters'),dict) else None,
+                                  (start or {}).get('callSid')) if start else None
+        stream_sid=(start or {}).get('streamSid')
+        if granted is None or not config.enabled or not isinstance(stream_sid,str):
+            with db() as c: audit(c,'phone.stream_refused',{})
+            try: await websocket.close(code=4401)
+            except Exception: pass  # noqa: BLE001
+            return
+        with db() as c:
+            live,_=live_voice.load(c); used=live_memory.usage_today(c)
+            rules=live_memory.rules_for_prompt(c); silent=live_memory.silent_tools(c)
+        if len(live_sessions)>=2:
+            await websocket.close(code=4409); return
+        line=phone.LineAudio()
+        send_lock=asyncio.Lock()
+        async def send_client(kind,payload):
+            async with send_lock:
+                if kind=='audio': await websocket.send_json(phone.media(stream_sid,line.to_line(payload)))
+                elif isinstance(payload,dict) and payload.get('type')=='interrupted': await websocket.send_json(phone.clear(stream_sid))
+        def log_event(event,detail):
+            with db() as c: audit(c,event,detail)
+        session_id=str(uuid.uuid4())
+        live_sessions.add(session_id)
+        provider=(app.state.phone_provider_factory or app.state.live_provider_factory)(live)
+        tools=live_tools('phone-call:'+session_id)
+        if not config.pin:
+            async def no_gate(args): return {'blad':'Brama przez telefon działa tylko z ustawionym PIN-em (Ustawienia → Telefon).'}
+            tools['brama']=no_gate
+        session=None; started=time.monotonic(); limit=live.daily_minutes*60
+        try:
+            facts=await live_facts()
+            memory=await run_in_threadpool(live_memory_context,live)
+            await provider.connect(live,live_voice.system_instruction(live,facts,memory=memory,rules=rules,silent=silent)+'\n\n'+phone.CALL_STYLE)
+            session=live_voice.Session(provider,tools,send_client,live.max_minutes*60,audit=lambda e,d: log_event(e,d),silent=silent)
+            await provider.send_text('(Właściciel dzwoni do Ciebie przez telefon. Przywitaj się jednym krótkim zdaniem.)')
+            await run_in_threadpool(log_event,'phone.call_started',{'session':session_id})
+            pump=asyncio.create_task(session.pump_provider())
+            inbox=asyncio.Queue(maxsize=500)
+            async def reader():
+                try:
+                    while True:
+                        message=await websocket.receive_json()
+                        if not isinstance(message,dict): continue
+                        if inbox.full(): inbox.get_nowait()
+                        inbox.put_nowait(message)
+                        if message.get('event')=='stop': return
+                except (WebSocketDisconnect,RuntimeError,ValueError):
+                    pass
+                finally:
+                    if not inbox.full(): inbox.put_nowait({'event':'stop'})
+            reader_task=asyncio.create_task(reader())
+            try:
+                while True:
+                    if pump.done(): break
+                    try: message=await asyncio.wait_for(inbox.get(),0.25)
+                    except asyncio.TimeoutError: message=None
+                    if message is not None:
+                        if message.get('event')=='stop': break
+                        if message.get('event')=='media' and isinstance(message.get('media'),dict):
+                            pcm=line.from_line(message['media'].get('payload',''))
+                            if pcm: await session.from_client_audio(pcm)
+                    now=time.monotonic()
+                    if session.end_requested and not session.muted and now-session.last_activity>1.5: break  # goodbye said → hang up
+                    if limit and used+(now-started)>=limit: break
+            finally:
+                pump.cancel(); reader_task.cancel()
+        except HTTPException as exc:
+            log.warning('Phone call could not start: %s',exc.detail)
+        except (WebSocketDisconnect,RuntimeError):
+            pass
+        finally:
+            live_sessions.discard(session_id)
+            await provider.close()
+            seconds=time.monotonic()-started
+            await run_in_threadpool(lambda: log_audit('phone.call_ended',{'session':session_id,'seconds':int(seconds)}))
+            def count():
+                with db() as c: live_memory.add_usage(c,seconds)
+            await run_in_threadpool(count)
+            if session is not None and live.remember_calls and (session.transcript or session.tool_log):
+                try:
+                    def save():
+                        transcript=[tuple(item) for item in session.transcript]
+                        with db() as c:
+                            c.execute('BEGIN IMMEDIATE')
+                            live_memory.purge(c,live.retention_days)
+                            live_memory.record_call(c,call_id=session_id,channel='telefon',caller='właściciel '+short_number(granted['caller']),
+                                                    started=session.started_at,ended=time.time(),transcript=transcript,tools=session.tool_log,
+                                                    keep_transcript=live.keep_transcripts)
+                        return transcript
+                    transcript=await run_in_threadpool(save)
+                    if live.summaries:
+                        job=asyncio.create_task(summarize_call(session_id,live,transcript,list(session.tool_log)))
+                        summary_jobs.add(job); job.add_done_callback(summary_jobs.discard)
+                    else:
+                        await run_in_threadpool(lambda: store_auto(session_id,'Podsumowania wyłączone'))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning('Saving the phone call failed: %s',exc)
+            try: await websocket.close()
+            except Exception: pass  # noqa: BLE001
 
     async def parts_reply():
         """Parts from the live read-only AutoLogika API when connected, otherwise from the snapshot."""

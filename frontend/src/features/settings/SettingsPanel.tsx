@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, RefreshCw, Settings2, X } from 'lucide-react'
+import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, PhoneCall, RefreshCw, Settings2, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ApiError } from '../../api'
 import { FieldLabel } from '../../components/HelpTip'
@@ -8,6 +8,7 @@ import { GateSettings } from '../gate/GateSettings'
 import { WebAnswerSettings } from '../voice/WebAnswerSettings'
 import { LiveSettings } from '../live/LiveSettings'
 import { LiveRules } from '../live/LiveRules'
+import { PhoneSettings } from '../phone/PhoneSettings'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
 import { ConnectionSettings } from '../workshop/TodayCard'
@@ -152,6 +153,7 @@ const TABS = [
   { id: 'autologika', label: 'AutoLogika', icon: <ClipboardList /> },
   { id: 'cameras', label: 'Kamery', icon: <Camera /> },
   { id: 'voice', label: 'Głos', icon: <AudioLines /> },
+  { id: 'phone', label: 'Telefon', icon: <PhoneCall /> },
   { id: 'assistant', label: 'Asystent AI', icon: <Bot /> },
 ] as const satisfies readonly { id: string; label: string; icon: ReactNode }[]
 type Tab = typeof TABS[number]['id']
@@ -181,6 +183,7 @@ export function SettingsPanel(props: Props) {
               <LiveSettings key={'live-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <LiveRules key={'rules-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <WebAnswerSettings key={'web-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
+              : tab === 'phone' ? <PhoneSettings key={'phone-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : <AssistantSettings {...props} />}
     </section>
     <p className="settings-footnote">Konta użytkowników, tokeny i sesje: <a href="#/security">Bezpieczeństwo</a>. Twoje 2FA i Face ID: <a href="#/account">Moje konto</a>.</p>
