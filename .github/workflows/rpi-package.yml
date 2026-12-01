@@ -52,7 +52,7 @@ jobs:
               curl -fsS http://127.0.0.1:17321/ready || { cat /tmp/run.log; exit 1; }
               curl -fsS http://127.0.0.1:17321/health; echo
               /opt/jarvis-os/current/tools/go2rtc -version
-              ldd --version | head -1'
+              ldd --version 2>&1 | sed -n 1p'
             echo "::endgroup::"
           done
       - name: Full install with systemd (install, crash restart, backup, import, update, rollback)
