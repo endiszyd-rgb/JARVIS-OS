@@ -23,7 +23,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 
 ## Snapshot (aktualizuj po każdej sesji)
 
-- Data ostatniej aktualizacji: 2026-11-29 (0.24.0: JARVIS na Raspberry Pi — M8.3 IN_PROGRESS)
+- Data ostatniej aktualizacji: 2026-12-01 (0.25.0: ogrzewanie — palnik ESP32 w JARVIS-ie, M5.2 IN_PROGRESS)
 - Bieżący etap: M5 — dom i urządzenia
 - Aktualne zadanie: M6.2 IN_PROGRESS (0.13.0 raport dnia na żywo z AutoLogiki); M5.5 sterowniki bramy DONE (realny sprzęt do sprawdzenia przez właściciela); M8.1 IN_PROGRESS — 0.12.0: dostęp zdalny z 2FA, rola operatora, kamery go2rtc, PWA (polecenie właściciela 2026-11-26)
 - Zadania VERIFIED: 24 / 45
@@ -307,12 +307,12 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 - **Blokady / dalsze kroki:** LIVE BLOCKED: brak testu prawdziwego HA i ograniczeń konta/tokenu upstream; sprzęt NOT_RUN. Adapter/protokół zweryfikowane laboratoryjnie. Następne niezależne M5.2 MQTT.
 
 #### M5.2 — MQTT/Mosquitto, ESPHome/ESP32, status urządzeń i reconnect.
-- **Status:** TODO
-- **Rozpoczęto / aktualizacja UTC:** —
+- **Status:** IN_PROGRESS
+- **Rozpoczęto / aktualizacja UTC:** 2026-12-01
 - **Kryterium akceptacji:** działająca, udokumentowana implementacja lub potwierdzony audyt; testy adekwatne do zadania.
-- **Wykonano / dowody (pliki, commit):** —
-- **Testy (komenda, wynik):** NOT_RUN
-- **Blokady / dalsze kroki:** —
+- **Wykonano / dowody (pliki, commit):** 0.25.0 — pierwsze urządzenie ESP32: sterownik palnika warsztatu przez jego HTTP API (`jarvis/burner.py`: konfiguracja, odczyt stanu, polecenia z tokenem, monitor z historią, alarmem awarii i braku kontaktu oraz powrotem kontaktu, harmonogram), API `/api/v1/heating*` i `/api/v1/config/burner*`, narzędzie głosowe `ogrzewanie`, panel i ustawienia, schemat 19, `docs/OGRZEWANIE.md`, decyzja w `docs/DECISIONS.md` (bezpieczeństwo palnika lokalnie na ESP32).
+- **Testy (komenda, wynik):** `tests/test_heating.py` 11 PASS; vitest 210 PASS; prawdziwy serwer z symulatorem API palnika (awaria, brak/powrót kontaktu, historia) PASS; Chrome headless 1280/390 px bez błędów.
+- **Blokady / dalsze kroki:** test z prawdziwym sterownikiem palnika u właściciela; MQTT/Mosquitto i ESPHome nie są potrzebne dla palnika (HTTP) — zostają do innych urządzeń; powiadomienia push o alarmach.
 
 #### M5.3 — Światło: on/off, dimming, sceny, harmonogramy i czujniki.
 - **Status:** TODO
@@ -522,6 +522,8 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 | 2026-10-28T14:58:29+00:00 | Instalator Windows VERIFIED (osobna dostawa) | Samowystarczalny per-user x64, localhost launcher, prywatny klucz/dane, skróty i uninstall. README/docs/WINDOWS-INSTALLER.md, scripts/windows_launcher.py/build_windows_installer.py/check_windows_installer.py, packaging/windows/jarvis.iss. | PASS847pytest/75skip,pipcheck/build,instalacja/reinstalacja/API/assets/Tk/restart/uninstall z zachowaniem danych; visual NOT_RUN | bieżący commit instalatora | odbiór lokalnego panelu; M4 STOP |
 
 | 2026-11-29 | M8.3 IN_PROGRESS | 0.24.0: paczka Raspberry Pi (arm64, offline), install.sh z aktualizacją/importem/rollbackiem, systemd z restartem po awarii, nocna kopia bazy, workflow arm64, docs/RASPBERRY-PI.md. | tests/test_rpi_package.py 10 PASS; lokalny scenariusz instalacji/importu/aktualizacji/rollbacku PASS; systemd-analyze verify PASS; arm64+systemd w CI PASS. Fizyczne Raspberry Pi NOT_RUN. | bieżący commit 0.24.0 | test na Raspberry Pi; Supabase read (zgoda); satelita czuwania |
+
+| 2026-12-01 | M5.2 IN_PROGRESS | 0.25.0: palnik warsztatu (ESP32, HTTP API firmware) jako urządzenie JARVIS-a — panel, harmonogram, historia, głos, alarmy; bezpieczeństwo lokalnie na ESP32. | tests/test_heating.py 11 PASS; vitest 210 PASS; serwer z symulatorem PASS; Chrome headless PASS. Prawdziwy palnik NOT_RUN. | bieżący commit 0.25.0 | test z palnikiem; push o alarmach |
 
 ## Blokady i decyzje użytkownika
 

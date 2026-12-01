@@ -270,7 +270,7 @@ def test_gemini_live_protocol_against_a_local_websocket_server():
     assert setup['generationConfig'] == {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Orus'}}}}
     assert setup['systemInstruction'] == {'parts': [{'text': 'SYSTEM'}]} and setup['inputAudioTranscription'] == {} and setup['outputAudioTranscription'] == {}
     assert [f['name'] for f in setup['tools'][0]['functionDeclarations']] == ['brama', 'plan_dnia', 'czesci_do_zamowienia', 'pytanie_z_internetu', 'czas',
-        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu',
+        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu', 'ogrzewanie',
         'naucz_sie', 'zapomnij_zasade', 'tryb_cichy', 'koniec_rozmowy']
     assert {f['behavior'] for f in setup['tools'][0]['functionDeclarations']} == {'BLOCKING'}
     assert setup['contextWindowCompression'] == {'slidingWindow': {}} and setup['sessionResumption'] == {}

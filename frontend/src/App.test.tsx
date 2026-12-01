@@ -355,7 +355,7 @@ it('groups the menu: everyday views first, advanced tools folded away, no duplic
   const nav = document.querySelector('.sidebar-nav') as HTMLElement
   expect([...nav.querySelectorAll('.nav-group-title')].map(item => item.textContent)).toEqual(['Na co dzień', 'Konto', 'Zaawansowane'])
   const everyday = [...nav.querySelectorAll('.nav-group:first-child .nav-link')].map(item => item.textContent)
-  expect(everyday).toEqual(['Warsztat', 'Brama', 'Kamery', 'Głos', 'AutoLogika', 'Rozmowa'])
+  expect(everyday).toEqual(['Warsztat', 'Brama', 'Ogrzewanie', 'Kamery', 'Głos', 'AutoLogika', 'Rozmowa'])
   const advanced = nav.querySelector('details.nav-advanced') as HTMLDetailsElement
   expect(advanced.open).toBe(false)
   expect(within(nav).queryByRole('link', { name: 'Logi' })).not.toBeInTheDocument()

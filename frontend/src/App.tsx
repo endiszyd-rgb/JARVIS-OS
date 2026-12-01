@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Activity, ArrowRight, ArrowUpRight, ClipboardList, Fingerprint, Gauge, AudioLines, Bell, Camera, Check, ChevronRight, CircleAlert, Cpu, Database, DoorOpen, GitPullRequest, House, LayoutDashboard, LockKeyhole, LogOut, Menu, MessageSquare, Phone, Plug, RefreshCw, Settings2, ShieldCheck, UserRound, Wrench, X } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, ClipboardList, Fingerprint, Gauge, AudioLines, Bell, Camera, Check, ChevronRight, CircleAlert, Cpu, Database, DoorOpen, Flame, GitPullRequest, House, LayoutDashboard, LockKeyhole, LogOut, Menu, MessageSquare, Phone, Plug, RefreshCw, Settings2, ShieldCheck, UserRound, Wrench, X } from 'lucide-react'
 import { ApiError, connect, endSession, readSnapshot } from './api'
 import type { AuthSession, LoginInput, Role, Snapshot } from './types'
 import { roleLabels } from './types'
@@ -24,11 +24,12 @@ import { NotificationsPanel } from './features/notifications/NotificationsPanel'
 import { SecurityPanel } from './features/security/SecurityPanel'
 import { ChangesPanel } from './features/changes/ChangesPanel'
 import { CamerasPanel } from './features/cameras/CamerasPanel'
+import { HeatingPanel } from './features/heating/HeatingPanel'
 import { AccountPanel } from './features/account/AccountPanel'
 import { KioskPanel } from './features/kiosk/KioskPanel'
 
 const viewLabels = {
-  dashboard: 'Pulpit', kiosk: 'Warsztat', system: 'System', chat: 'Rozmowa', voice: 'Głos', gate: 'Brama', cameras: 'Kamery', account: 'Moje konto', settings: 'Ustawienia', activity: 'Historia działań', plugins: 'Pluginy',
+  dashboard: 'Pulpit', kiosk: 'Warsztat', system: 'System', chat: 'Rozmowa', voice: 'Głos', gate: 'Brama', heating: 'Ogrzewanie', cameras: 'Kamery', account: 'Moje konto', settings: 'Ustawienia', activity: 'Historia działań', plugins: 'Pluginy',
   workshop: 'AutoLogika', home: 'Dom', devices: 'Urządzenia', automations: 'Automatyzacje', memory: 'Pamięć',
   telephony: 'Telefonia', notifications: 'Powiadomienia', security: 'Bezpieczeństwo', logs: 'Logi', changes: 'Zmiany i zgody',
 } as const
@@ -36,9 +37,10 @@ type View = keyof typeof viewLabels
 const viewDescriptions: Record<View, string> = {
   dashboard: 'Podgląd Twojej instalacji. Zawsze z jasnym stanem i zakresem działania.',
   kiosk: 'Jeden ekran na warsztat i telefon: polecenia głosowe, brama, kamery i dzisiejsze zlecenia.', system: 'Gotowość instalacji i informacje o bieżącym dostępie.',
-  chat: 'Twoje rozmowy, zapisane sesje i wybór skonfigurowanego modelu.', settings: 'Wszystkie ustawienia w jednym miejscu: brama, AutoLogika, kamery, głos i asystent AI. Najedź na „?”, aby zobaczyć podpowiedź.',
+  chat: 'Twoje rozmowy, zapisane sesje i wybór skonfigurowanego modelu.', settings: 'Wszystkie ustawienia w jednym miejscu: brama, ogrzewanie, AutoLogika, kamery, głos i asystent AI. Najedź na „?”, aby zobaczyć podpowiedź.',
   voice: 'Rozmowa na żywo z JARVIS-em oraz komendy głosowe. Polecenia urządzeń wykonuje serwer.',
   gate: 'Sterowanie bramą warsztatu, konfiguracja sterownika i historia poleceń.',
+  heating: 'Temperatura w warsztacie, palnik, harmonogram i alarmy. Bezpieczeństwo palnika pilnuje jego własny sterownik.',
   cameras: 'Podgląd kamer warsztatu przez lokalny serwer go2rtc. Obraz nie opuszcza JARVIS bez logowania.',
   account: 'Twoje konto: weryfikacja dwuetapowa (2FA) wymagana do dostępu spoza warsztatu.',
   activity: 'Ostatnie zdarzenia zapisane przez JARVIS OS.', plugins: 'Konfiguracja integracji, uprawnienia odczytu i jawne testy połączenia.',
@@ -51,7 +53,7 @@ const viewDescriptions: Record<View, string> = {
 }
 const navGroups: { title: string; advanced?: boolean; items: { view: View; icon: ReactNode }[] }[] = [
   { title: 'Na co dzień', items: [
-    { view: 'kiosk', icon: <Wrench /> }, { view: 'gate', icon: <DoorOpen /> }, { view: 'cameras', icon: <Camera /> },
+    { view: 'kiosk', icon: <Wrench /> }, { view: 'gate', icon: <DoorOpen /> }, { view: 'heating', icon: <Flame /> }, { view: 'cameras', icon: <Camera /> },
     { view: 'voice', icon: <AudioLines /> }, { view: 'workshop', icon: <ClipboardList /> }, { view: 'chat', icon: <MessageSquare /> },
   ] },
   { title: 'Konto', items: [{ view: 'account', icon: <UserRound /> }] },
@@ -66,7 +68,7 @@ const navGroups: { title: string; advanced?: boolean; items: { view: View; icon:
 // 'logs' stays a valid address (old links) but shows the same history as 'activity', so it has no menu entry.
 function canAccess(view: View, role: Role): boolean {
   if (view === 'dashboard' || view === 'system' || view === 'account' || role === 'owner') return true
-  if (role === 'operator') return view === 'kiosk' || view === 'gate' || view === 'voice' || view === 'cameras'
+  if (role === 'operator') return view === 'kiosk' || view === 'gate' || view === 'heating' || view === 'voice' || view === 'cameras'
   return view === 'home' && role === 'home_reader' || view === 'workshop' && role === 'workshop_reader'
 }
 const currentView = (): View => {
@@ -372,6 +374,7 @@ export default function App() {
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'voice' ? <>{isOwner && <><LivePanel credential={session.credential} onEnded={() => setMemoryRefresh(value => value + 1)} /><div className="live-memory-grid"><TasksPanel credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} /><CallHistory credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} onTasksChanged={() => setMemoryRefresh(value => value + 1)} /></div></>}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
           view === 'kiosk' ? <KioskPanel credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
+          view === 'heating' ? <HeatingPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'cameras' ? <CamerasPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'account' ? <AccountPanel credential={session.credential} onUnauthorized={privateUnauthorized} accountSession={session.identity.kind === 'session'} /> :
           view === 'automations' ? <AutomationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :

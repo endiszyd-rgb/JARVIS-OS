@@ -80,6 +80,7 @@ Na komputerze w warsztacie: Chrome → adres panelu → menu → *Zainstaluj apl
 - **Twilio**: Ustawienia → Telefon → *Adres publiczny* = adres Funnel z kroku 3 → Zapisz → skopiuj *Adres dla Twilio* do Twilio Console (Phone Numbers → numer → Voice → A call comes in).
 - **AutoLogika**: Ustawienia → AutoLogika → adres serwera mobilnego musi wskazywać komputer z AutoLogiką w sieci warsztatu (np. `http://192.168.1.20:8787` zamiast `127.0.0.1`). Gdy ten komputer jest wyłączony, JARVIS nie widzi zleceń i terminów — odczyt prosto z Supabase to następny krok.
 - **Brama** (Tuya lokalnie) i **kamery** działają z Raspberry tak samo, jeśli są w tej samej sieci.
+- **Ogrzewanie** (0.25.0): palnik podłączasz w *Ustawienia → Ogrzewanie* — adres sterownika w sieci warsztatu i token z jego panelu. Opis: `docs/OGRZEWANIE.md`.
 
 ## Obsługa
 

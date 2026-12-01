@@ -26,8 +26,8 @@ ROLES = MappingProxyType({
     'home_reader': frozenset({'status:read', 'home:read'}),
     'workshop_reader': frozenset({'status:read', 'workshop:read'}),
     'automation_runner': frozenset({'status:read', 'scheduler:tick'}),
-    # Workshop staff on a phone/tablet: gate, voice commands and camera preview only.
-    'operator': frozenset({'status:read', 'gate:control', 'voice:command', 'voice:ask', 'cameras:view'}),
+    # Workshop staff on a phone/tablet: gate, heating, voice commands and camera preview only.
+    'operator': frozenset({'status:read', 'gate:control', 'heating:control', 'voice:command', 'voice:ask', 'cameras:view'}),
 })
 MFA_REQUIRED = 'mfa_required'
 ITERATIONS = 600_000
