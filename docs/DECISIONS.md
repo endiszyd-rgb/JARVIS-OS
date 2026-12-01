@@ -156,3 +156,10 @@ WebSocket Home Assistant jest jednorazowym get_states, bez subskrypcji i usług.
 - Dostęp przez Tailscale (Serve dla panelu i Siri, Funnel tylko dla podpisanych webhooków Twilio) — bez zmian w polityce dostępu zdalnego: z tunelu konto z 2FA, klucz właściciela tylko lokalnie (pierwsza konfiguracja przez `ssh -L`).
 - Przeniesienie z Windows = plik bazy + `.env` (klucz właściciela, ustawienia integracji); ścieżki Windows nie przechodzą. Dwa działające JARVIS-y to dwie pamięci — instrukcja każe wyłączyć autostart na komputerze.
 - Poza zakresem 0.24.0: czuwanie „Jarvis” na Raspberry Pi 3B+ (Whisper za ciężki — zostaje na komputerze jako przyszła „satelita”), odczyt AutoLogiki prosto z Supabase (wymaga od właściciela dostępu tylko do odczytu; produkcyjnej bazy nie zmieniamy). Do tego czasu JARVIS czyta AutoLogikę z serwera mobilnego na komputerze w sieci warsztatu.
+
+## 2026-12-01 — Ogrzewanie: palnik jako urządzenie JARVIS-a (0.25.0)
+
+- Właściciel zaproponował: cały program palnika na Raspberry, ESP tylko przekaźniki na polecenie Raspberry/JARVIS-a. Odrzucone w tej postaci ze względów bezpieczeństwa: Linux i Wi-Fi nie gwarantują reakcji w czasie, a zanik płomienia przy pracującej pompie musi odciąć olej natychmiast i lokalnie (tak działają fabryczne automaty palnikowe).
+- Przyjęty podział (właściciel: „działaj”): ESP32 = automat palnika i regulacja temperatury warsztatu; JARVIS = panel, harmonogram, historia, głos, alarmy. Przyjęte domyślnie: przy braku kontaktu z JARVIS-em palnik grzeje dalej do ostatniej nastawy (ogrzewanie nie może zależeć od komputera; bezpieczeństwo jest lokalne), JARVIS zgłasza przerwę; HomeKit i panel na ESP zostają jako zapas.
+- Integracja przez istniejące HTTP API firmware (`/api/state`, `/api/heat` z tokenem) — bez zmian w firmware i bez MQTT. Zdalne kasowanie awarii celowo niemożliwe (firmware też go nie przyjmuje).
+- Nowy zakres `heating:control` dla roli operatora: pracownik może zadać temperaturę, ale nie zmienia konfiguracji.

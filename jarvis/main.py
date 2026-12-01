@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, phone
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, phone, burner
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -150,7 +150,7 @@ class Retention(Strict):
     dry_run: bool = True
 
 
-SCHEMA_VERSION = 18  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks; 17: learned rules, daily usage; 18: phone assistant flag
+SCHEMA_VERSION = 19  # 13: operator role, second factor (identity_mfa), session mfa flag, camera config; 14: passkeys; 15: device keys, web answers; 16: live call memory, owner tasks; 17: learned rules, daily usage; 18: phone assistant flag; 19: burner history and events
 
 
 class VoiceCommand(Strict):
@@ -185,11 +185,15 @@ def create_app(db_path=None, api_key=None):
         manager=getattr(app.state,'go2rtc',None)
         if manager is not None:
             await asyncio.to_thread(app.state.apply_cameras)  # start the built-in go2rtc with the saved cameras
+        heating=getattr(app.state,'burner_monitor',None)
+        if heating is not None and getattr(app.state,'burner_autostart',True):
+            heating.start(app.state.burner_config)
         try:yield
         finally:
+            if heating is not None: await heating.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
-    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.24.0', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.25.0', docs_url=None, redoc_url=None, openapi_url=None)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request,exc):
         if request.url.path in ("/api/v1/chat/tasks","/api/chat/tasks") or '/autologika/write-lab' in request.url.path:
@@ -273,6 +277,7 @@ def create_app(db_path=None, api_key=None):
         live_voice.install(c)
         live_memory.install(c)
         phone.install(c)
+        burner.install(c)
         c.execute('INSERT OR IGNORE INTO device_config VALUES(?,?,?,?)', ('voice', VoiceConfig().model_dump_json(), 0, time.time()))
         c.execute('PRAGMA user_version='+str(SCHEMA_VERSION))
         c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (Settings().model_dump_json(),))
@@ -1649,6 +1654,8 @@ def create_app(db_path=None, api_key=None):
                    'wyszukiwanie_w_internecie':answer_config.provider if answer_config.enabled and answer_config.key() else 'nieskonfigurowane',
                    'pamiec':f'{notes} notatek, {open_tasks} otwartych zadań, zapis rozmów '+('włączony' if live_config.remember_calls else 'wyłączony'),
                    'rozmowy_na_zywo':len(live_sessions)}
+            heating=burner_config()
+            state['ogrzewanie']=burner_monitor.snapshot(heating)['summary'] if heating.enabled and not heating.ready() else 'palnik niepodłączony'
             if camera_config.enabled and camera_config.mode=='builtin':
                 runtime=camera_runtime.status(); state['serwer_kamer']='działa' if runtime['running'] else ('błąd: '+str(runtime['error'] or 'nie działa'))
             if live_configured():
@@ -1687,10 +1694,33 @@ def create_app(db_path=None, api_key=None):
             return await run_in_threadpool(change)
         async def koniec_rozmowy(args):
             return {'koniec':True}
+        async def ogrzewanie(args):
+            config=burner_config()
+            if not config.enabled or config.ready(): return {'blad':'Palnik nie jest podłączony do JARVIS-a (Ustawienia → Ogrzewanie)'}
+            action=args.get('akcja')
+            try:
+                if action=='ustaw':
+                    target=args.get('temperatura')
+                    ramp=args.get('czas_dojscia_min')
+                    if isinstance(ramp,float) and ramp.is_integer(): ramp=int(ramp)
+                    _,message=await burner_heat(True,target,ramp,'voice')
+                elif action=='wylacz':
+                    _,message=await burner_heat(False,None,None,'voice')
+                elif action=='stan':
+                    await burner_monitor.poll_once(config); message=None
+                else: return {'blad':'Nieznana akcja ogrzewania'}
+            except HTTPException as exc: return {'blad':str(exc.detail)[:200]}
+            if message: await burner_monitor.poll_once(config)   # answer with the burner's state after the command
+            snapshot=burner_monitor.snapshot(config)
+            result={'stan':snapshot['summary']}
+            if message: result['wykonano']=message+' (palnik przyjął polecenie; dojście do temperatury trwa)'
+            if snapshot['alarms']: result['alarmy']=[a['message'] for a in snapshot['alarms']]
+            return result
         return {'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
                 'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
                 'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,
-                'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu}
+                'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
+                'ogrzewanie':ogrzewanie}
 
     def live_memory_context(config):
         with db() as c:
@@ -1732,6 +1762,11 @@ def create_app(db_path=None, api_key=None):
         with db() as c: config,_=gate.load(c)
         if config.driver!='disabled':
             facts['brama']=config.name+', stan: '+str(gate_controller.describe(config).get('state_label'))
+        heating=burner_config()
+        if heating.enabled and not heating.ready():
+            snapshot=burner_monitor.snapshot(heating)
+            facts['ogrzewanie']=snapshot['summary']
+            if snapshot['alarms']: facts['ALARM ogrzewania (powiedz o nim na początku)']='; '.join(a['message'] for a in snapshot['alarms'])
         if live_configured():
             try:
                 facts['plan dnia (AutoLogika)']=(await asyncio.wait_for(today_reply(),4))['reply']
@@ -1959,6 +1994,82 @@ def create_app(db_path=None, api_key=None):
             except Exception: pass  # noqa: BLE001 - client already gone
 
     # ---- Etap 3: the owner calls JARVIS on the phone (Twilio Media Streams ⇄ Gemini Live) ----
+    # ---- Heating: the burner controller (ESP32) — JARVIS is the panel, schedule, voice and alarms ----
+    class BurnerUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    class BurnerHeat(Strict):
+        on:bool=Field(strict=True)
+        target:float|None=Field(default=None,ge=burner.TARGET_MIN,le=burner.TARGET_MAX,strict=True)
+        ramp:int|None=Field(default=None,ge=0,le=600,strict=True)
+
+    def burner_config():
+        with db() as c: config,_=burner.load(c)
+        return config
+    app.state.burner_config=burner_config
+    burner_monitor=burner.Monitor(db,audit)
+    app.state.burner_monitor=burner_monitor
+
+    async def burner_heat(on,target,ramp,source):
+        config=burner_config()
+        sent=await burner.send_heat(config,on,target,ramp,burner_monitor.transport)
+        if on and 'target' in sent: message=f"Ogrzewanie do {sent['target']:.1f} °C".replace('.',',')
+        else: message='Ogrzewanie włączone' if on else 'Ogrzewanie wyłączone'
+        if on and 'ramp' in sent: message+=f", dojście {sent['ramp']} min"
+        with db() as c:
+            burner.add_event(c,'polecenie',message,source)
+            audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'source':source})
+        burner_monitor.wake.set()   # read the new state right away
+        return sent,message
+
+    @api.get('/config/burner',dependencies=[Depends(auth)])
+    def burner_config_read():
+        with db() as c: config,revision=burner.load(c)
+        return {'config':config.masked(),'revision':revision,'missing':config.ready()}
+
+    @api.put('/config/burner',dependencies=[Depends(auth)])
+    def burner_config_write(body:BurnerUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            config,revision=burner.save(c,body.config,body.revision)
+            audit(c,'burner.config_changed',{'revision':revision,'enabled':config.enabled,'schedule':len(config.schedule) if config.schedule_enabled else 0})
+        burner_monitor.wake.set()
+        return {'config':config.masked(),'revision':revision,'missing':config.ready()}
+
+    @api.post('/config/burner/test',dependencies=[Depends(auth)])
+    async def burner_test():
+        """Reads the burner state with the saved address (no command is sent)."""
+        state=await burner.read_state(burner_config(),burner_monitor.transport)
+        return {'state':state,'summary':burner.describe(state)}
+
+    @api.get('/heating',dependencies=[Depends(require('heating:control'))])
+    async def heating_overview(refresh:bool=Query(False)):
+        config=burner_config()
+        if refresh and config.enabled and not config.ready():
+            await burner_monitor.poll_once(config)
+        data=burner_monitor.snapshot(config)
+        with db() as c: data['events']=burner.events(c,30)
+        data['limits']={'min':burner.TARGET_MIN,'max':burner.TARGET_MAX}
+        data['schedule']={'enabled':config.schedule_enabled,'entries':[e.model_dump() for e in config.schedule]}
+        return data
+
+    @api.post('/heating/heat')
+    async def heating_heat(body:BurnerHeat,principal=Depends(require('heating:control'))):
+        sent,message=await burner_heat(body.on,body.target,body.ramp,'panel:'+principal.id[:24])
+        return {'sent':sent,'message':message}
+
+    @api.get('/heating/history',dependencies=[Depends(require('heating:control'))])
+    def heating_history(hours:int=Query(24,ge=1,le=burner.HISTORY_DAYS*24)):
+        with db() as c: return {'points':burner.history(c,hours)}
+
+    @api.post('/heating/alarms/ack',dependencies=[Depends(require('heating:control'))])
+    def heating_ack():
+        with db() as c:
+            count=burner.acknowledge(c)
+            audit(c,'burner.alarms_acknowledged',{'count':count})
+        return {'acknowledged':count}
+
     class PhoneUpdate(Strict):
         revision:int=Field(ge=0,strict=True)
         config:dict

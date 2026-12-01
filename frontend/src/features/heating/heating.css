@@ -1,0 +1,51 @@
+.heating-feature { display: grid; gap: 22px; min-width: 0; }
+.heating-alarm { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid #8a3a3a; border-radius: 10px; background: #2c1517; color: #ffb4b4; }
+.heating-alarm > svg { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; }
+.heating-alarm > div { flex: 1; min-width: 0; }
+.heating-alarm p { margin: 0 0 4px; font-size: 14px; }
+.heating-alarm span { color: var(--subtle); font-size: 12px; }
+.heating-alarm-hint { color: #f1ce8f !important; font-size: 12px !important; }
+.heating-readout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; margin: 22px 0 12px; padding: 20px 24px; border: 1px solid var(--border); border-radius: 10px; background: linear-gradient(120deg, #1a1712, #0b1620); color: #f1ce8f; }
+.heating-readout.is-running { color: #ffa66b; border-color: #6b4227; }
+.heating-readout.is-idle { color: #7ceaff; border-color: #2d5364; }
+.heating-readout.is-fault { color: #ff8c8c; border-color: #8a3a3a; }
+.heating-readout.is-offline { color: var(--subtle); border-color: var(--border); }
+.heating-room { display: flex; align-items: center; gap: 16px; }
+.heating-room > svg { width: 34px; height: 34px; }
+.heating-room p { margin: 0; }
+.heating-big { font-size: clamp(30px, 4vw, 44px); font-weight: 500; letter-spacing: 1px; line-height: 1.15; }
+.heating-values { display: grid; grid-template-columns: repeat(4, minmax(70px, auto)); gap: 6px 22px; margin: 0; }
+.heating-values div { display: grid; gap: 2px; }
+.heating-values dt { font: 10px Consolas, monospace; letter-spacing: 1.5px; color: var(--subtle); text-transform: uppercase; }
+.heating-values dd { margin: 0; color: var(--text); font-size: 15px; }
+.heating-flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.heating-flag { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--subtle); }
+.heating-flag.on { color: #7ff0c4; border-color: #2d6c58; }
+.heating-flag.bad { color: #ff8c8c; border-color: #8a3a3a; }
+.heating-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
+.heating-stepper { display: flex; align-items: center; gap: 10px; }
+.heating-stepper output { min-width: 96px; text-align: center; font-size: 22px; color: var(--text); }
+.heating-ramp { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.heating-ramp select, .heating-entry select, .heating-entry input { min-height: 42px; padding: 8px 10px; border: 1px solid #344153; border-radius: 8px; background: #0f1620; color: var(--text); font-size: 14px; }
+.heating-chart { margin: 8px 0 0; }
+.heating-chart svg { width: 100%; height: auto; display: block; }
+.heating-chart text { fill: var(--subtle); font: 11px Consolas, monospace; }
+.heating-chart .grid { stroke: #1f2b38; stroke-width: 1; }
+.heating-chart .room { fill: none; stroke: #ffa66b; stroke-width: 2.2; }
+.heating-chart .setpoint { fill: none; stroke: #7ceaff; stroke-width: 1.4; stroke-dasharray: 5 4; }
+.heating-chart figcaption { display: flex; align-items: center; gap: 8px; color: var(--subtle); font-size: 12px; }
+.heating-chart .key { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-left: 10px; }
+.heating-chart .key.room { background: #ffa66b; }
+.heating-chart .key.setpoint { background: #7ceaff; }
+.heating-events li { grid-template-columns: 110px 1fr auto; }
+.heating-settings { display: grid; gap: 16px; }
+.heating-schedule { display: grid; gap: 12px; }
+.heating-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.heating-entry input[type="number"] { width: 84px; }
+.heating-days { display: flex; gap: 4px; }
+.heating-day { min-width: 36px; min-height: 36px; border: 1px solid #344153; border-radius: 6px; background: #0f1620; color: var(--subtle); font-size: 12px; cursor: pointer; }
+.heating-day.on { border-color: var(--accent); color: var(--text); background: #11302d; }
+@media (max-width: 700px) {
+  .heating-values { grid-template-columns: repeat(2, minmax(70px, auto)); }
+  .heating-events li { grid-template-columns: 1fr; gap: 4px; }
+}

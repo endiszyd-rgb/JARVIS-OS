@@ -108,7 +108,7 @@ def main():
     shutil.copytree(ROOT / 'frontend' / 'dist', app / 'frontend' / 'dist')
     shutil.copytree(ROOT / 'scripts' / 'rpi', app / 'scripts' / 'rpi')
     (app / 'docs').mkdir()
-    for doc in ('RASPBERRY-PI.md', 'ZADZWON-DO-JARVISA.md', 'PYTANIA-BEZ-RAK.md', 'DOSTEP-ZDALNY.md'):
+    for doc in ('RASPBERRY-PI.md', 'ZADZWON-DO-JARVISA.md', 'PYTANIA-BEZ-RAK.md', 'DOSTEP-ZDALNY.md', 'OGRZEWANIE.md'):
         shutil.copy2(ROOT / 'docs' / doc, app / 'docs' / doc)
     for file in ('requirements.txt', 'requirements.lock'):
         shutil.copy2(ROOT / file, app / file)

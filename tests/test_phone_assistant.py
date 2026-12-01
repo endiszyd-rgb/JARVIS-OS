@@ -150,7 +150,7 @@ def test_schema_18_adds_the_assistant_flag_to_existing_phone_keys(tmp_path):
     with TestClient(create_app(path, KEY)) as c:
         assert c.get('/health').status_code == 200
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
         assert 'assistant' in [row[1] for row in db.execute('PRAGMA table_info(identity_device_keys)')]
-    assert len(list((tmp_path / 'backups').glob('before-schema18-*.sqlite3'))) == 1
+    assert len(list((tmp_path / 'backups').glob('before-schema19-*.sqlite3'))) == 1
     assert identity.ASSISTANT_SCOPE == 'assistant:use'

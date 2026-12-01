@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, PhoneCall, RefreshCw, Settings2, X } from 'lucide-react'
+import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, Flame, PhoneCall, RefreshCw, Settings2, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ApiError } from '../../api'
 import { FieldLabel } from '../../components/HelpTip'
@@ -9,6 +9,7 @@ import { WebAnswerSettings } from '../voice/WebAnswerSettings'
 import { LiveSettings } from '../live/LiveSettings'
 import { LiveRules } from '../live/LiveRules'
 import { PhoneSettings } from '../phone/PhoneSettings'
+import { HeatingSettings } from '../heating/HeatingSettings'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
 import { ConnectionSettings } from '../workshop/TodayCard'
@@ -150,6 +151,7 @@ export function AssistantSettings(props: Props) {
 
 const TABS = [
   { id: 'gate', label: 'Brama', icon: <DoorOpen /> },
+  { id: 'heating', label: 'Ogrzewanie', icon: <Flame /> },
   { id: 'autologika', label: 'AutoLogika', icon: <ClipboardList /> },
   { id: 'cameras', label: 'Kamery', icon: <Camera /> },
   { id: 'voice', label: 'Głos', icon: <AudioLines /> },
@@ -183,6 +185,7 @@ export function SettingsPanel(props: Props) {
               <LiveSettings key={'live-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <LiveRules key={'rules-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <WebAnswerSettings key={'web-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
+              : tab === 'heating' ? <HeatingSettings key={'heating-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : tab === 'phone' ? <PhoneSettings key={'phone-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : <AssistantSettings {...props} />}
     </section>

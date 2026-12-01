@@ -190,9 +190,9 @@ def test_schema_15_migration_adds_device_keys_and_web_answer_with_a_backup(tmp_p
     with TestClient(create_app(path, KEY)) as c:
         assert c.get('/api/v1/config/web-answer', headers=OWNER).json()['config']['enabled'] is False
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
         assert db.execute("SELECT name FROM sqlite_master WHERE name='identity_device_keys'").fetchone()
-    backups = list((tmp_path / 'backups').glob('before-schema18-*.sqlite3'))
+    backups = list((tmp_path / 'backups').glob('before-schema19-*.sqlite3'))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 14
