@@ -1,3 +1,14 @@
+## Niewydane — klient AutoLogika Bridge, CL-103 (2026-12-28)
+
+- `jarvis/bridge.py`: klient API Bridge v1 według kontraktu GPT-103 (kopia zatwierdzonego OpenAPI: `docs/contracts/bridge-v1.openapi.json`, commit `06d6182`). Rozpoznanie właściwego warsztatu, wyszukiwanie klienta i auta, stanowiska, wolny termin, podgląd przyjęcia, zapis i sprawdzenie wyniku.
+- „Zapisane” wynika wyłącznie z odczytanego potwierdzenia zgodnego z operacją, treścią, warsztatem i stanem bazy. Po utraconej odpowiedzi klient pyta o wynik tej samej operacji i nie wysyła jej drugi raz; gdy nie da się go ustalić, zwraca „nie wiadomo”.
+- Podgląd jest odrzucany, jeśli skrót, plan albo tekst do odczytania różni się od podanych danych. Klucz urządzenia i dowód nie trafiają do błędów. Bez szyfrowania łączy się tylko z tym samym komputerem albo w trybie laboratoryjnym.
+- **Niepodłączone**: brak ustawień, parowania i narzędzia dla modelu. Dotychczasowe połączenie tylko do odczytu działa bez zmian.
+
+Wykonane kontrole: `pytest -q` **1272 PASS / 78 skip**, w tym `tests/test_bridge.py` (66): atrapa serwera sprawdza każde żądanie i odpowiedź schematem z kontraktu oraz podpis dowodu.
+
+Ograniczenia: NOT_RUN z prawdziwym Bridge (GPT-102/GPT-104 jeszcze nie istnieją). Atrapa nie sprawdza transakcji ani bazy AutoLogiki. Przypięcie certyfikatu przy parowaniu do zrobienia.
+
 ## Niewydane — podpisane potwierdzenie właściciela, część CL-106 (2026-12-28)
 
 - `jarvis/owner_proof.py`: wystawianie i wzorcowe sprawdzanie dowodu potwierdzenia według kontraktu GPT-103 (Ed25519, ważność do 60 s, związany z operacją, treścią, warsztatem, sesją i turą). `docs/contracts/owner-proof-vectors.json`: syntetyczne przykłady dla strony AutoLogiki.
