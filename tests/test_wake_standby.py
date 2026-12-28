@@ -330,7 +330,7 @@ def test_owner_teaches_silent_gate_and_rules_by_voice(client):
         until(ws, lambda m: m['type'] == 'tool' and m['name'] == 'tryb_cichy' and m['status'] == 'error')
         ws.send_json({'type': 'stop'})
     assert second.responses[0] == ('zapomnij_zasade', {'usunieto': 'Gdy mówię „brama”, po prostu ją uruchom.'})
-    assert second.responses[2][1]['blad'].startswith('Po cichu można wykonywać')
+    assert second.responses[2][1]['blad'].startswith('Nieprawidłowa wartość: czynnosc')
     assert client.get('/api/v1/voice/rules', headers=OWNER).json() == {'rules': [], 'silent': [], 'silentable': list(live_voice.SILENTABLE)}
 
 

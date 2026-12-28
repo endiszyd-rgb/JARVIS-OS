@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import intents
+from . import intents, tool_catalog
 
 log = logging.getLogger('jarvis.live')
 
@@ -130,58 +130,8 @@ Odpowiadanie i uczenie się:
 - Gdy chce, żeby czynność (brama, zadania, zapamiętywanie) była wykonywana po cichu — tryb_cichy. Po cichej czynności system sam zagra krótki dźwięk zamiast Twojej odpowiedzi.
 - Gdy właściciel kończy („dzięki, to wszystko”, „koniec”, „możesz iść spać”), pożegnaj się krótko i wywołaj koniec_rozmowy."""
 
-TOOLS = [{'functionDeclarations': [
-    {'name': 'brama', 'description': 'Stan bramy warsztatu albo polecenie dla niej. Brama jednoprzyciskowa: akcja "uruchom".',
-     'parameters': {'type': 'OBJECT', 'properties': {
-         'akcja': {'type': 'STRING', 'enum': ['stan', 'uruchom', 'otworz', 'zamknij', 'stop']},
-         'potwierdzone': {'type': 'BOOLEAN', 'description': 'true tylko po wyraźnym potwierdzeniu właściciela'}},
-         'required': ['akcja']}},
-    {'name': 'plan_dnia', 'description': 'Dzisiejsze zlecenia i odbiory z AutoLogiki (prawdziwe dane warsztatu).'},
-    {'name': 'czesci_do_zamowienia', 'description': 'Części do zamówienia według AutoLogiki.'},
-    {'name': 'pytanie_z_internetu', 'description': 'Wyszukuje w internecie dane techniczne lub aktualne informacje i zwraca odpowiedź ze źródłami.',
-     'parameters': {'type': 'OBJECT', 'properties': {'pytanie': {'type': 'STRING'}}, 'required': ['pytanie']}},
-    {'name': 'czas', 'description': 'Aktualna data i godzina w Polsce.'},
-    {'name': 'zapamietaj', 'description': 'Zapisuje informację w pamięci długoterminowej JARVIS-a. Tylko na wyraźną prośbę właściciela.',
-     'parameters': {'type': 'OBJECT', 'properties': {'tekst': {'type': 'STRING', 'description': 'Krótka, samodzielna informacja do zapamiętania'}},
-                    'required': ['tekst']}},
-    {'name': 'szukaj_w_pamieci', 'description': 'Przeszukuje pamięć długoterminową i notatki z poprzednich rozmów (auta, usterki, ustalenia).',
-     'parameters': {'type': 'OBJECT', 'properties': {'zapytanie': {'type': 'STRING'}}, 'required': ['zapytanie']}},
-    {'name': 'znajdz_zlecenie', 'description': 'Szuka otwartych zleceń w AutoLogice po numerze rejestracyjnym, marce, modelu, kliencie albo opisie.',
-     'parameters': {'type': 'OBJECT', 'properties': {'fraza': {'type': 'STRING'}}, 'required': ['fraza']}},
-    {'name': 'szczegoly_zlecenia', 'description': 'Szczegóły jednego zlecenia z AutoLogiki: status, notatki, diagnostyka, części, płatności.',
-     'parameters': {'type': 'OBJECT', 'properties': {'id': {'type': 'INTEGER', 'description': 'Numer zlecenia z znajdz_zlecenie. Pomiń, gdy chodzi o aktualne zlecenie („to auto”).'}}}},
-    {'name': 'aktualne_zlecenie', 'description': 'Zlecenie, o którym właśnie rozmawiacie („to auto”, „to zlecenie”): sprawdzenie, ustawienie („pracuję teraz przy…”) albo wyczyszczenie („skończyłem z tym autem”). Nie zmienia niczego w AutoLogice.',
-     'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['pokaz', 'ustaw', 'wyczysc']},
-                                                     'id': {'type': 'INTEGER', 'description': 'Numer zlecenia, tylko dla akcji ustaw'}}, 'required': ['akcja']}},
-    {'name': 'dodaj_zadanie', 'description': 'Dodaje zadanie albo przypomnienie do listy zadań właściciela.',
-     'parameters': {'type': 'OBJECT', 'properties': {'tresc': {'type': 'STRING'},
-                                                     'termin': {'type': 'STRING', 'description': 'Opcjonalnie RRRR-MM-DD'}},
-                    'required': ['tresc']}},
-    {'name': 'lista_zadan', 'description': 'Otwarte zadania właściciela.'},
-    {'name': 'zakoncz_zadanie', 'description': 'Oznacza zadanie jako wykonane. Podaj numer z lista_zadan albo kilka słów z treści.',
-     'parameters': {'type': 'OBJECT', 'properties': {'nr': {'type': 'INTEGER'}, 'opis': {'type': 'STRING'}}}},
-    {'name': 'stan_systemu', 'description': 'Stan usług JARVIS-a: brama, AutoLogika, kamery, ogrzewanie, wyszukiwanie w internecie, pamięć.'},
-    {'name': 'ogrzewanie', 'description': 'Ogrzewanie warsztatu (palnik): stan i temperatura w warsztacie, ustawienie zadanej temperatury albo wyłączenie. '
-                                          'Awarii palnika nie da się skasować zdalnie — tylko na panelu palnika.',
-     'parameters': {'type': 'OBJECT', 'properties': {
-         'akcja': {'type': 'STRING', 'enum': ['stan', 'ustaw', 'wylacz']},
-         'temperatura': {'type': 'NUMBER', 'description': 'Zadana temperatura warsztatu w °C (5–28), dla akcji ustaw'},
-         'czas_dojscia_min': {'type': 'INTEGER', 'description': 'Opcjonalnie: w ile minut dojść do temperatury'}},
-         'required': ['akcja']}},
-    {'name': 'naucz_sie', 'description': 'Zapisuje zasadę zachowania podaną przez właściciela („od teraz…”, „zawsze…”). Obowiązuje od razu i w kolejnych rozmowach.',
-     'parameters': {'type': 'OBJECT', 'properties': {'zasada': {'type': 'STRING', 'description': 'Jedno zdanie w trybie polecenia dla JARVIS-a'}},
-                    'required': ['zasada']}},
-    {'name': 'zapomnij_zasade', 'description': 'Usuwa nauczoną zasadę. Podaj kilka słów z jej treści.',
-     'parameters': {'type': 'OBJECT', 'properties': {'opis': {'type': 'STRING'}}, 'required': ['opis']}},
-    {'name': 'tryb_cichy', 'description': 'Włącza albo wyłącza wykonywanie czynności po cichu (bez odpowiedzi głosem, tylko krótki dźwięk).',
-     'parameters': {'type': 'OBJECT', 'properties': {'czynnosc': {'type': 'STRING', 'enum': ['brama', 'ogrzewanie', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj']},
-                                                     'cicho': {'type': 'BOOLEAN'}}, 'required': ['czynnosc', 'cicho']}},
-    {'name': 'koniec_rozmowy', 'description': 'Kończy rozmowę (w trybie czuwania JARVIS wraca do czekania na „Jarvis”).'},
-]}]
-SILENTABLE = ('brama', 'ogrzewanie', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj')
-# Results are needed before JARVIS speaks (no "already opened" before the gate answered): synchronous calls.
-for _declaration in TOOLS[0]['functionDeclarations']:
-    _declaration['behavior'] = 'BLOCKING'
+TOOLS = tool_catalog.declarations()
+SILENTABLE = tool_catalog.SILENTABLE
 
 
 def system_instruction(config: LiveConfig, facts: dict, now=None, memory=None, rules=None, silent=(), woken=False):
@@ -405,10 +355,7 @@ TRANSCRIPT_WAIT_SECONDS = 1.5
 def action_signature(name, args):
     """Identity of a command that changes something, or None for reads and for stopping the gate (never held back)."""
     args = args if isinstance(args, dict) else {}
-    if name in ('brama', 'ogrzewanie'):
-        if args.get('akcja') in ('stan', 'stop'):
-            return None
-    elif name not in ('dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj', 'naucz_sie', 'zapomnij_zasade'):
+    if not tool_catalog.changes(name, args):
         return None
     # the confirmation flag does not make it a different command
     return name + ':' + json.dumps({k: v for k, v in args.items() if k != 'potwierdzone'}, sort_keys=True, ensure_ascii=False, default=str)
@@ -533,7 +480,8 @@ class Session:
             elif handler is None:
                 result = {'blad': 'Nieznane narzędzie'}
             else:
-                result = await asyncio.wait_for(handler(args), TOOL_TIMEOUT)
+                args, refusal = tool_catalog.checked_args(name, args)
+                result = {'blad': refusal} if refusal else await asyncio.wait_for(handler(args), TOOL_TIMEOUT)
                 ok = not (isinstance(result, dict) and 'blad' in result)
         except asyncio.TimeoutError:
             result = {'blad': 'Narzędzie nie odpowiedziało w czasie'}

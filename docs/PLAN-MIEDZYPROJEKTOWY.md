@@ -13,7 +13,7 @@ Właściciel wszystkich zadań: Claude, zastępca i recenzent: ChatGPT. Prioryte
 | CL-101 | `docs/audits/CL-101-JARVIS-2026-12-28.md` | — | Lista: istnieje / działa z dowodem / brakuje | RECENZJA |
 | CL-105 | `jarvis/active_order.py`, `live_tools` w `main.py`, `live_voice.py` | — | „To auto” działa w rozmowie i między rozmowami, wygasa, nie przenosi się między bazami, nic nie zapisuje w AutoLogice | RECENZJA |
 | CL-106 | nowy moduł potwierdzeń, `live_voice.py`, `text_agent.py` | kontrakt GPT-103 | Zapis niemożliwy bez wypowiedzi właściciela po prośbie o potwierdzenie; ponowienie nie wykonuje drugi raz | DO ZROBIENIA |
-| CL-102 | `live_voice.TOOLS`, `tool_registry.py` | kontrakt GPT-103 | Jeden opis narzędzia: schemat argumentów, poziom ryzyka, zakres uprawnień | DO ZROBIENIA |
+| CL-102 | `jarvis/tool_catalog.py` | kontrakt GPT-103 | Jeden opis narzędzia: schemat argumentów, poziom ryzyka, zakres uprawnień | GOTOWE DO RECENZJI; narzędzia zapisu po GPT-104 |
 | CL-103 | `jarvis/autologika.py` albo nowy moduł bridge | GPT-103, do prób na żywo GPT-102/104 | Testy kontraktu na przykładach z GPT-103, błędy i powtórzenia | BLOKADA: brak kontraktu |
 | CL-104 | `text_agent.py`, `live_voice.py` | CL-103, CL-106 | Przyjęcie auta w kilku krokach, wznowienie po częściowym błędzie, odwołanie w trakcie | W TOKU: ochrona przerwanego polecenia gotowa do recenzji; reszta BLOKADA: CL-103, CL-106 |
 

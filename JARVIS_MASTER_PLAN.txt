@@ -525,6 +525,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 
 | 2026-12-01 | M5.2 IN_PROGRESS | 0.25.0: palnik warsztatu (ESP32, HTTP API firmware) jako urządzenie JARVIS-a — panel, harmonogram, historia, głos, alarmy; bezpieczeństwo lokalnie na ESP32. | tests/test_heating.py 11 PASS; vitest 210 PASS; serwer z symulatorem PASS; Chrome headless PASS. Prawdziwy palnik NOT_RUN. | bieżący commit 0.25.0 | test z palnikiem; push o alarmach |
 | 2026-12-28 | CL-101, CL-105 (RECENZJA) | Plan międzyprojektowy właściciela: docs/PLAN-MIEDZYPROJEKTOWY.md. Audyt i pamięć aktualnego zlecenia (jarvis/active_order.py); statusy M0–M8 bez zmian. | pytest 1168 PASS / 78 skip; vitest, typecheck, build PASS. Prawdziwy klucz Google, telefon, AutoLogika NOT_RUN. | gałąź feature/cl-1-fundamenty | recenzja ChatGPT; CL-106 po kontrakcie GPT-103 |
+| 2026-12-28 | CL-102 (RECENZJA) | Jeden opis narzędzi głosowych (jarvis/tool_catalog.py) i sprawdzanie argumentów przed wykonaniem. Statusy M0–M8 bez zmian. | pytest 1238 PASS / 78 skip. Prawdziwy model Google: NOT_RUN. | gałąź feature/cl-102-katalog | recenzja ChatGPT |
 
 ## Blokady i decyzje użytkownika
 

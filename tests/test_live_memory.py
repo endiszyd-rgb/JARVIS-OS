@@ -317,7 +317,7 @@ def test_memory_tool_refuses_when_memory_is_disabled_and_autologika_tools_need_a
                                 ('zlecenie', 'szczegoly_zlecenia', {'id': 'dwa'})])
     assert provider.responses[0] == ('zapamietaj', {'blad': 'Pamięć wyłączona albo treść odrzucona (np. hasło)'})
     assert provider.responses[1] == ('znajdz_zlecenie', {'blad': 'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'})
-    assert provider.responses[2] == ('szczegoly_zlecenia', {'blad': 'Podaj numer zlecenia'})
+    assert provider.responses[2] == ('szczegoly_zlecenia', {'blad': 'Nieprawidłowa wartość: id'})
     with db_conn(client.path) as c:
         assert c.execute('SELECT COUNT(*) FROM memory').fetchone()[0] == 0
 

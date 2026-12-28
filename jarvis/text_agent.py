@@ -3,7 +3,8 @@ learned rules as the live conversation, answered by Gemini ``generateContent`` w
 AI Studio key). One question = a few seconds of a text model, so it costs next to nothing.
 
 The model's content (including any ``thoughtSignature``) is passed back unchanged between tool rounds, as Gemini 3
-models require. Tool results are data; the gate is never a tool here — „brama”/„tak” stay on the deterministic path.
+models require. Tool results are data; the gate is never a tool here — „brama”/„tak” stay on the deterministic path
+(``siri`` in tool_catalog).
 """
 import json
 import time
@@ -15,22 +16,11 @@ GEMINI_REST = 'https://generativelanguage.googleapis.com/v1beta/models/'
 MAX_BODY = 1024 * 1024
 MAX_ROUNDS = 5
 TOOL_RESULT_CHARS = 6000
-# tools that make sense without a live line: no gate (deterministic path), no silent mode, no hang-up
-EXCLUDED = {'brama', 'tryb_cichy', 'koniec_rozmowy'}
 
 PHONE_STYLE = """Teraz rozmawiasz przez Siri w słuchawkach właściciela — może być w warsztacie, w samochodzie albo w sklepie z częściami.
 - Odpowiedź zostanie przeczytana na głos: 1–3 krótkie zdania, bez list, nawiasów, emotek i linków. Liczby z jednostką.
 - Bramą sterujesz tylko przez polecenie „brama” (osobna ścieżka) — jeśli właściciel o nią prosi w dłuższym zdaniu, powiedz, żeby powiedział samo „brama”.
 - Gdy czegoś nie wiesz albo narzędzie zwróci błąd — powiedz to wprost jednym zdaniem."""
-
-
-def declarations(tools_schema):
-    out = []
-    for item in tools_schema[0]['functionDeclarations']:
-        if item['name'] in EXCLUDED:
-            continue
-        out.append({k: v for k, v in item.items() if k != 'behavior'})  # Live-only field
-    return [{'functionDeclarations': out}]
 
 
 def _text(content):
@@ -69,7 +59,7 @@ async def ask(*, api_key, model, system, history, text, tools_schema, run_tool, 
         contents.append({'role': 'user', 'parts': [{'text': question}]})
         contents.append({'role': 'model', 'parts': [{'text': answer}]})
     contents.append({'role': 'user', 'parts': [{'text': text}]})
-    body = {'systemInstruction': {'parts': [{'text': system}]}, 'contents': contents, 'tools': declarations(tools_schema),
+    body = {'systemInstruction': {'parts': [{'text': system}]}, 'contents': contents, 'tools': tools_schema,
             'generationConfig': {'temperature': 0.4, 'maxOutputTokens': 600}}
     log = []
     started = time.monotonic()

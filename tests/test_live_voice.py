@@ -181,12 +181,12 @@ def test_tools_report_real_failures_instead_of_pretending(client):
     async def scenario():
         await session.provider.connect(live_voice.LiveConfig(), '')
         session.send_client = send
-        session.tools = {'boom': boom, 'slow': slow}
-        await session.run_tool('a', 'boom', {})
+        session.tools = {'czas': boom, 'plan_dnia': slow}
+        await session.run_tool('a', 'czas', {})
         await session.run_tool('b', 'nieznane', {})
         live_voice.TOOL_TIMEOUT, saved = 0.05, live_voice.TOOL_TIMEOUT
         try:
-            await session.run_tool('c', 'slow', {})
+            await session.run_tool('c', 'plan_dnia', {})
         finally:
             live_voice.TOOL_TIMEOUT = saved
     asyncio.run(scenario())

@@ -1,3 +1,13 @@
+## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
+
+- `jarvis/tool_catalog.py`: nazwa, argumenty, poziom ryzyka (odczyt, rozmowa, notatki, ruch w warsztacie), wymagane potwierdzenie, tryb cichy i dostępność w Siri są zapisane raz. Wcześniej te same listy były w czterech miejscach.
+- Argumenty od modelu są sprawdzane przed wykonaniem. Polecenie zmieniające coś z nieznanym argumentem („wyłącz grzanie w biurze”) jest odrzucane, a nie wykonywane częściowo. Zatrzymania bramy zbędny argument nie blokuje.
+- Błąd w opisie narzędzia albo brak jego obsługi zatrzymuje program lub rozmowę zamiast osłabiać zasadę.
+
+Wykonane kontrole: `pytest -q` **1238 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
+
+Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie ma; dojdzie po GPT-104 razem z dowodem właściciela.
+
 ## Niewydane — brama: potwierdzenie i „stop”, część CL-301 (2026-12-28)
 
 - **Model nie potwierdzi ruchu bramy sam.** Samo `potwierdzone=true` nie jest dowodem. Ruch wymaga otwartego pytania o tę samą akcję, zadanego w poprzedniej turze, i wyraźnego „tak” właściciela w transkrypcji. Cisza, hałas, niejasna mowa i „nie” w tym samym zdaniu oznaczają brak zgody; JARVIS pyta wtedy ponownie. Jedno „tak” to jeden ruch.

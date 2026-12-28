@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, phone, burner, active_order
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -1303,7 +1303,9 @@ def create_app(db_path=None, api_key=None):
         system=live_voice.system_instruction(config,{},memory=memory,rules=rules)+'\n\n'+text_agent.PHONE_STYLE
         async def run_tool(name,args):
             handler=tools.get(name)
-            if handler is None or name in text_agent.EXCLUDED: return False,{'blad':'Nieznane narzędzie: '+name}
+            if handler is None or not tool_catalog.BY_NAME[name].get('siri',True): return False,{'blad':'Nieznane narzędzie: '+name}
+            args,refusal=tool_catalog.checked_args(name,args)
+            if refusal: return False,{'blad':refusal}
             try:
                 result=await asyncio.wait_for(handler(args),25)
             except asyncio.TimeoutError:
@@ -1316,7 +1318,7 @@ def create_app(db_path=None, api_key=None):
             return ok,result
         try:
             answer=await text_agent.ask(api_key=config.api_key,model=config.summary_model,system=system,history=thread['turns'],text=text,
-                                        tools_schema=live_voice.TOOLS,run_tool=run_tool,transport=app.state.text_agent_transport)
+                                        tools_schema=tool_catalog.declarations(siri=True),run_tool=run_tool,transport=app.state.text_agent_transport)
         except HTTPException as exc:
             await run_in_threadpool(lambda: log_audit('voice.phone_failed',{'status':exc.status_code,'detail':str(exc.detail)[:80]}))
             return {'speech':'Nie mogę teraz odpowiedzieć: '+str(exc.detail)+'.','kind':'error','sources':[],'error':str(exc.detail)}
@@ -1795,11 +1797,13 @@ def create_app(db_path=None, api_key=None):
             if message: result['wykonano']=message+' (palnik przyjął polecenie; dojście do temperatury trwa)'
             if snapshot['alarms']: result['alarmy']=[a['message'] for a in snapshot['alarms']]
             return result
-        return {'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
+        handlers={'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
                 'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
                 'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,'aktualne_zlecenie':aktualne_zlecenie,
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
                 'ogrzewanie':ogrzewanie}
+        if set(handlers)!=set(tool_catalog.BY_NAME): raise RuntimeError('Tool catalog and handlers differ')
+        return handlers
 
     def live_memory_context(config,pointer):
         current=None
