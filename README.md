@@ -4,7 +4,7 @@
 - Argumenty od modelu są sprawdzane przed wykonaniem. Polecenie zmieniające coś z nieznanym argumentem („wyłącz grzanie w biurze”) jest odrzucane, a nie wykonywane częściowo. Zatrzymania bramy zbędny argument nie blokuje.
 - Błąd w opisie narzędzia albo brak jego obsługi zatrzymuje program lub rozmowę zamiast osłabiać zasadę.
 
-Wykonane kontrole: `pytest -q` **1291 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
+Wykonane kontrole: `pytest -q` **1292 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
 
 Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie ma; dojdzie po GPT-104 razem z dowodem właściciela.
 
@@ -25,7 +25,7 @@ Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcj
 - **Przerwane polecenie nie wykona się dwa razy** (`live_voice.Session`): użytkownicy Gemini Live zgłaszają, że `gemini-3.8-live` po przerwaniu potrafi zgubić wynik i wydać to samo polecenie z nowym numerem ([186229](https://discuss.ai.google.dev/t/186229), [196216](https://discuss.ai.google.dev/t/196216)). Przy bramie jednoprzyciskowej byłby to drugi impuls. Powtórka dostaje teraz jednorazowo pierwszy wynik, kolejna prośba wykonuje się normalnie. „Stop” i odczyt stanu nigdy nie są wstrzymywane.
 - **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
 
-Wykonane kontrole: `pytest -q` **1211 PASS / 78 skip** (nowe `tests/test_active_order.py`, 49, i `tests/test_live_interruption.py`, 26), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1212 PASS / 78 skip** (nowe `tests/test_active_order.py`, 49, i `tests/test_live_interruption.py`, 27), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
 

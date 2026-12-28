@@ -213,3 +213,17 @@ def test_alternating_commands_are_all_carried_out_although_each_was_interrupted(
 
     calls, sent = run(script, lambda args: {'wykonano': args['akcja']})
     assert calls == [first, second, first, second] and not any('juz_wykonano' in answer for answer in sent.values())
+
+
+def test_a_repeated_answer_does_not_erase_that_the_command_was_carried_out():
+    first, second = {'akcja': 'otworz'}, {'akcja': 'zamknij'}
+
+    async def script(put, release, session):
+        release.set()
+        await put(('tool_call', 'a', 'brama', first), ('interrupted',))
+        await put(('tool_call', 'b', 'brama', second), ('interrupted',))
+        await put(('tool_call', 'c', 'brama', second))
+        await put(('tool_call', 'd', 'brama', first))
+
+    calls, sent = run(script, lambda args: {'wykonano': args['akcja']})
+    assert calls == [first, second, first] and 'juz_wykonano' in sent['c'] and 'juz_wykonano' not in sent['d']
