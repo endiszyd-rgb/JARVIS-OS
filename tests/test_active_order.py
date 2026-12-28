@@ -1,5 +1,6 @@
 """CL-105: "to auto" means the order the owner and JARVIS are talking about; AutoLogika stays read-only."""
 import asyncio
+import contextlib
 import json
 import sqlite3
 
@@ -158,8 +159,86 @@ def test_connection_changed_while_autologika_answers(client, name, args, path): 
     client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
     provider, _ = talk(client, [('to auto', name, args), ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
     changed, empty = results(provider)
-    assert changed == {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, zapytaj ponownie'}
+    assert changed == {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, wyszukaj auto ponownie'}
     assert empty == {'brak': 'Nie ma aktualnego zlecenia'}
+
+
+CHANGED = {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, wyszukaj auto ponownie'}
+
+
+@pytest.mark.parametrize('name,args', [('szczegoly_zlecenia', {}), ('aktualne_zlecenie', {'akcja': 'pokaz'})])
+def test_connection_changed_after_choosing_the_car_but_before_reading_it(client, tmp_path, monkeypatch, name, args):  # noqa: F811
+    """Both workshops have an order 1; the number of the first must never be asked for in the second."""
+    enable(client)
+    connect_autologika(client)
+    asked = []
+
+    def workshops(request):
+        asked.append((request.url.port, request.url.path))
+        return autologika_handler(request)
+
+    client.app_ref.state.autologika_transport = httpx.MockTransport(workshops)
+    current, armed = active_order.Pointer.current, []
+
+    def barrier(self, source, now=None):
+        value = current(self, source, now)
+        if value and armed:
+            armed.pop()
+            # exactly between taking the number and starting the request; this runs on the server's own loop, so no HTTP
+            with contextlib.closing(sqlite3.connect(tmp_path / 'live.db')) as db, db:
+                db.execute("UPDATE device_config SET value=replace(value,':8787',':9999'),revision=revision+1 WHERE id='autologika'")
+        return value
+
+    def arm(self, *a, **k):
+        value = remember(self, *a, **k)
+        armed.append(1)
+        return value
+
+    remember = active_order.Pointer.remember
+    monkeypatch.setattr(active_order.Pointer, 'remember', arm)
+    monkeypatch.setattr(active_order.Pointer, 'current', barrier)
+    provider, _ = talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('co z tym autem', name, args)])
+    assert results(provider)[1] == CHANGED
+    assert (9999, '/api/order/1') not in asked
+
+
+def test_a_number_from_the_old_connection_is_refused_until_a_new_search(client):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    changes = [1]
+
+    async def change_after_search(request):
+        response = autologika_handler(request)
+        if request.url.path == '/api/order/1' and changes:
+            changes.pop()
+            await asyncio.to_thread(change_address, client)
+        return response
+
+    client.app_ref.state.autologika_transport = httpx.MockTransport(change_after_search)
+    provider, _ = talk(client, [('nr 1', 'szczegoly_zlecenia', {'id': 1}), ('nr 1', 'szczegoly_zlecenia', {'id': 1}),
+                                ('nr 1', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}),
+                                ('touran', 'znajdz_zlecenie', {'fraza': 'Touran'}), ('nr 1', 'szczegoly_zlecenia', {'id': 1})])
+    first, repeated, chosen, found, detail = results(provider)
+    assert first == repeated == chosen == CHANGED and found['zlecenia'][0]['id'] == 1 and detail['zlecenie']['id'] == 1
+
+
+def test_connection_changed_between_the_last_check_and_saving(client, monkeypatch):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    changes = []
+    from jarvis import autologika as adapter_module
+    original = adapter_module.load_connection
+
+    def load(c):
+        stored, revision = original(c)
+        if c.in_transaction:  # only the check made together with the write
+            changes.append(1)
+            return stored, revision + 1
+        return stored, revision
+
+    monkeypatch.setattr(adapter_module, 'load_connection', load)
+    provider, _ = talk(client, [('ustaw', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('pokaż', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
+    assert changes and results(provider) == [CHANGED, {'brak': 'Nie ma aktualnego zlecenia'}]
 
 
 @pytest.mark.parametrize('change', [{'status': 'WYDANE'}, {'archived_at': '2026-12-28 10:00:00'}])

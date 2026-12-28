@@ -69,6 +69,9 @@ class Pointer:
     def __init__(self, previous=None):
         self.value = previous
         self.inherited = previous is not None  # until this conversation names a car itself
+        # Connection whose order numbers this conversation has seen. A number from an earlier connection means another
+        # car in the new one, so after a change only a new search (which returns new numbers) makes numbers usable.
+        self.numbers_from = None
 
     def current(self, source, now=None):
         return self.value if valid(self.value, source, now) else None
