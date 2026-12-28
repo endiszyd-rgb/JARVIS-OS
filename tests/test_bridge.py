@@ -94,6 +94,7 @@ class Mock:
                 preview['display']['customer'] = body['customer']['name']
             if body['vehicle']['mode'] == 'new':
                 preview['display']['plate'] = body['vehicle'].get('plate', 'TEST1')
+                preview['display']['vehicle'] = ' '.join(filter(None, (body['vehicle']['make'], body['vehicle'].get('model'))))
             preview['plan_sha256'] = bridge.canonical_hash(preview['plan'], preview['display'])
             self.operations[preview['operation_id']] = {'state': 'PREVIEWED', 'preview': preview}
             return 200, preview
@@ -106,7 +107,7 @@ class Mock:
             try:
                 owner_proof.verify({'owner-1': OWNER.public_key()}, request.headers['x-bridge-confirmation'],
                                    {'operation_id': body['operation_id'], 'plan_sha256': body['plan_sha256'], 'workshop_id': 'workshop_demo',
-                                    'provider_id': 'provider_demo', 'generation': self.generation, 'principal_id': 'jarvis_demo'}, now=self.now)
+                                    'provider_id': 'provider_demo', 'generation': self.generation, 'principal_id': 'jarvis_demo'}, now=self.now, channels=('panel', 'voice'))
             except owner_proof.ProofError:
                 return self.error(403, 'CONFIRMATION_INVALID')
             receipt = example(path, 'post', 201)
@@ -335,7 +336,7 @@ def test_tidied_text_is_the_same_plan():
         d['plan']['diagnostic_slot'].update(start_at='2027-01-05T07:00:00Z', end_at='2027-01-05T08:00:00Z')
         d['display'].update(customer='Jan Testowy', plate='PO1TEST', vin_hint='WWWW')
     run(tampered(Mock(), tidy).preview(new))
-    for wrong in ({'customer': 'Jan Inny'}, {'plate': 'PO2TEST'}, {'vin_hint': 'XXXX'}):
+    for wrong in ({'customer': 'Jan Inny'}, {'plate': 'PO2TEST'}, {'vin_hint': 'XXXX'}, {'vehicle': 'Ford Transit'}, {'vehicle': 'Demo Transit'}):
         with pytest.raises(bridge.BridgeError):
             run(tampered(Mock(), lambda d: d['display'].update(wrong)).preview(new))
 
@@ -407,6 +408,20 @@ def test_no_answer_at_all_is_unknown():
     mock.hooks.clear()
     assert run(client.resolve(preview)).state == 'saved'
     assert run(mock.client().resolve(preview)).state == 'saved'  # after a restart of JARVIS
+
+
+def test_restart_while_the_bridge_is_still_down_is_unknown():
+    mock = Mock()
+    lost(mock, True, httpx.ReadTimeout('x'))
+    mock.hooks['/operations/{operation_id}'] = lambda *_: httpx.ConnectError('x')
+    _, preview, _ = commit(mock)
+    mock.hooks['/capabilities'] = lambda *_: httpx.ConnectError('x')
+    outcome = run(mock.client().resolve(preview))
+    assert outcome.state == 'unknown' and outcome.error.code == 'UNREACHABLE'
+    wrong = run(mock.client(workshop_id='inny').resolve(preview))
+    assert wrong.state == 'unknown'
+    mock.hooks.clear()
+    assert run(mock.client().resolve(preview)).state == 'saved'
 
 
 def test_forgotten_operation_is_unknown_not_unsaved():

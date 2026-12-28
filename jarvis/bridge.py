@@ -353,6 +353,8 @@ def _faithful(preview, plan):
     if isinstance(plan.customer, CustomerNew):
         pairs.append((shown.customer, plan.customer.name, ''))
     if isinstance(plan.vehicle, VehicleNew):
+        name = ' '.join(filter(None, (plan.vehicle.make, plan.vehicle.model)))
+        pairs.append((shown.vehicle.casefold(), name.casefold(), ''))
         pairs += [(shown.plate, plan.vehicle.plate, 'plate')] if plan.vehicle.plate else []
         hint = re.sub(r'[^A-Za-z0-9]', '', shown.vin_hint or '').upper()
         if plan.vehicle.vin and hint and not plan.vehicle.vin.endswith(hint):
@@ -489,7 +491,10 @@ class BridgeClient:
 
     async def resolve(self, preview: Preview, capability: Capability | None = None, error: BridgeError | None = None):
         """Ask what became of an operation, e.g. after a lost answer or a restart of JARVIS."""
-        capability = capability or self.capability or await self.connect()
+        try:
+            capability = capability or self.capability or await self.connect()
+        except BridgeError as exc:
+            return Outcome('unknown', error=error or exc)
         if capability.generation != preview.generation:
             return Outcome('unknown', error=error or BridgeError('GENERATION_CHANGED'))
         try:

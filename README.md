@@ -5,7 +5,7 @@
 - Podgląd jest odrzucany, jeśli skrót, plan albo tekst do odczytania różni się od podanych danych. Klucz urządzenia i dowód nie trafiają do błędów. Bez szyfrowania łączy się tylko z tym samym komputerem albo w trybie laboratoryjnym.
 - **Niepodłączone**: brak ustawień, parowania i narzędzia dla modelu. Dotychczasowe połączenie tylko do odczytu działa bez zmian.
 
-Wykonane kontrole: `pytest -q` **1272 PASS / 78 skip**, w tym `tests/test_bridge.py` (66): atrapa serwera sprawdza każde żądanie i odpowiedź schematem z kontraktu oraz podpis dowodu.
+Wykonane kontrole: `pytest -q` **1275 PASS / 78 skip**, w tym `tests/test_bridge.py` (67): atrapa serwera sprawdza każde żądanie i odpowiedź schematem z kontraktu oraz podpis dowodu.
 
 Ograniczenia: NOT_RUN z prawdziwym Bridge (GPT-102/GPT-104 jeszcze nie istnieją). Atrapa nie sprawdza transakcji ani bazy AutoLogiki. Przypięcie certyfikatu przy parowaniu do zrobienia.
 
