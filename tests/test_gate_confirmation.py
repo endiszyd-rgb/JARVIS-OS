@@ -253,6 +253,7 @@ class Button:
         self.config = gate.GateConfig(driver='tuya_local', pulse=True, travel_seconds=travel, tuya_local=LOCAL, **config)
         self.controller = gate.Controller()
         self.controller._driver_cache = (1, self)
+        self.revision = 1
 
     live = False
 
@@ -264,7 +265,15 @@ class Button:
 
     def run(self, action, after=0.0, **extra):
         self.now += after
-        return asyncio.run(self.controller.execute(self.config, 1, action, source='voice', actor='a', c_factory=lambda: contextlib.nullcontext(sqlite3_stub), audit=lambda *a: None, **extra))
+        return asyncio.run(self.controller.execute(self.config, self.revision, action, source='voice', actor='a', c_factory=lambda: contextlib.nullcontext(sqlite3_stub), audit=lambda *a: None, **extra))
+
+    def from_the_end(self):
+        """One whole run, so the gate is known to stand at an end of its travel."""
+        confirmed = {'confirm_token': self.run('toggle')['confirm_token']} if self.config.require_confirmation else {}
+        self.run('toggle', **confirmed)
+        self.now += 100
+        self.sent.clear()
+        return self
 
     def refused(self, after=0.0):
         count = len(self.sent)
@@ -274,7 +283,7 @@ class Button:
 
 
 def test_stop_presses_the_button_of_a_moving_gate_without_question_or_cooldown(monkeypatch):
-    button = Button(monkeypatch, require_confirmation=True, cooldown_seconds=60)
+    button = Button(monkeypatch, require_confirmation=True, cooldown_seconds=60).from_the_end()
     token = button.run('toggle')['confirm_token']
     button.run('toggle', confirm_token=token)
     result = button.run('stop', 3)
@@ -286,6 +295,8 @@ def test_stop_never_starts_a_gate_that_may_be_standing(monkeypatch):
     button = Button(monkeypatch, cooldown_seconds=0)
     button.refused()                    # nothing known after a start of JARVIS
     button.run('toggle')
+    button.refused(2)                   # it might have stood just before the end, and stopped already
+    button.run('toggle', 60)
     button.refused(16)                  # close to the end of travel (20 s) it may already stand
     button.run('toggle', 60)
     button.run('toggle', 3)             # the owner stopped it with "brama"
@@ -297,13 +308,28 @@ def test_stop_never_starts_a_gate_that_may_be_standing(monkeypatch):
 
 
 def test_unanswered_signal_is_not_repeated_by_stop(monkeypatch):
-    button = Button(monkeypatch, cooldown_seconds=0)
+    button = Button(monkeypatch, cooldown_seconds=0).from_the_end()
     button.run('toggle')
     button.fail = True
     with pytest.raises(HTTPException):
         button.run('stop', 2)
     button.fail = False
     button.refused(1)
+    button.run('toggle', 60)            # where it stands is unknown again
+    button.refused(2)
+
+
+def test_another_gate_in_the_settings_is_never_stopped_with_the_old_one(monkeypatch):
+    button = Button(monkeypatch, require_confirmation=True, cooldown_seconds=0).from_the_end()
+    button.run('toggle', confirm_token=button.run('toggle')['confirm_token'])
+    button.revision = 2                 # saved while the first gate is moving
+    button.controller._driver_cache = (2, button)
+    button.refused(2)
+    button.run('toggle', confirm_token=button.run('toggle')['confirm_token'])
+    button.refused(2)                   # nothing is known about the new one either
+    button.now += 60
+    button.run('toggle', confirm_token=button.run('toggle')['confirm_token'])
+    assert button.run('stop', 2)['gate']['state'] == 'stopped'
 
 
 def test_a_configured_but_unchecked_stop_signal_is_not_replaced_by_the_button(monkeypatch):
