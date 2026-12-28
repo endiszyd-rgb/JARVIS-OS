@@ -527,6 +527,7 @@ class Controller:
         self.lock = asyncio.Lock()
         self._driver_cache: tuple[int, object] | None = None
         self.moving_until = 0.0  # one-button gate: JARVIS started it from the end of its travel, so it surely still moves
+        self.running_until = 0.0 # one-button gate: may still be moving; kept apart from the state, which a sensor can overwrite
         self.midway = True       # it may stand part-way (unknown after a start), so a run can be shorter than travel_seconds
         self.moving_revision = None  # the configuration, so the device, that both values above are about
 
@@ -607,7 +608,7 @@ class Controller:
         self.last_command = now = time.time()
         button = config.pulse and not isinstance(driver, Simulator)
         same = self.moving_revision == revision
-        running, midway = same and self.settle(config)['state'] == 'impulse', self.midway or not same
+        running, midway = same and now < self.running_until, self.midway or not same
         self.moving_until, self.midway, self.moving_revision = 0.0, True, revision  # an unanswered signal leaves it unsure
         try:
             if press_button:
@@ -633,6 +634,7 @@ class Controller:
             if action == 'toggle' and not running and not midway:
                 self.moving_until = now + config.travel_seconds * SURELY_MOVING
             self.midway = running or action == 'stop'
+            self.running_until = now + config.travel_seconds if action == 'toggle' else 0.0
         self.state.update(state=result['state'], changed=time.time(), last_action=action, last_result=outcome)
         with c_factory() as c:
             record(c, action, source, actor, outcome, {'driver': config.driver, 'external_request_sent': result['external_request_sent']})

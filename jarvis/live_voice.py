@@ -471,9 +471,13 @@ class Session:
                 action['interrupted'] = True
 
     def owner_answer(self):
-        """The owner's last clear answer since the question, one utterance (turn) at a time; None when there is none."""
+        """The owner's last clear answer since the question, one utterance (turn) at a time; None when there is none.
+        A transcript that arrives while the question is still being spoken may belong to the command itself
+        ("tak, otwórz bramę"), so it is not an answer; cutting in counts as a new turn."""
         turns = {}
         for turn, text in self.heard:
+            if self.gate_prompt is not None and turn <= self.gate_prompt['asked']:
+                continue
             turns[turn] = turns.get(turn, '') + text
         answers = [said for text in turns.values() if (said := intents.answer(text)) is not None]
         return answers[-1] if answers else None

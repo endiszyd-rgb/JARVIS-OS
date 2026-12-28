@@ -76,6 +76,7 @@ def test_the_owners_answer_confirms(between):
     [END, ('user_text', 'yyy')],                        # noise or unclear speech
     [END, ('user_text', 'nie'), ('user_text', ' tak')], # "nie tak" in one sentence
     [END, ('user_text', 'tak'), END, ('user_text', 'czekaj')],
+    [('jarvis_text', 'Uruchomić bramę?'), ('user_text', 'Tak, uruchom bramę'), END],  # late transcript, said before the question
     [('jarvis_text', 'Uruchomić bramę?'), ('user_text', 'uruchom bramę')],  # late transcript of the command itself
     [END, ('user_text', 'nie')],
     [END, ('user_text', 'n'), ('user_text', 'ie')],
@@ -337,3 +338,21 @@ def test_a_configured_but_unchecked_stop_signal_is_not_replaced_by_the_button(mo
     button.config = button.config.model_copy(update={'tuya_local': gate.TuyaLocalDriver(**LOCAL, stop_dp=2)})
     button.run('stop')
     assert button.sent == ['stop']
+
+
+@pytest.mark.parametrize('seen', ['closed', 'open'])
+def test_a_position_sensor_does_not_hide_a_movement(monkeypatch, seen):
+    """A sensor of one end says "closed" all the way, so reading it must not make a moving gate look like a standing one."""
+    button = Button(monkeypatch, cooldown_seconds=0).from_the_end()
+
+    async def status(state):
+        return {'state': seen, 'external_request_sent': False}
+
+    button.status = status
+    button.run('toggle')
+    button.run('status', 2)
+    button.refused(1)                   # the sensor made it uncertain
+    button.run('toggle', 1)             # this press stopped it
+    button.refused(1)
+    button.run('toggle', 60)            # from half way
+    button.refused(1)
