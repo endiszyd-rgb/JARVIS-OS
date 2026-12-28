@@ -144,16 +144,18 @@ def add(c, endpoint, p256dh, auth, name):
     previous = next((d for d in data['devices'] if d['endpoint'] == endpoint), None)
     if len(others) >= MAX_DEVICES:
         raise HTTPException(409, f'Najwyżej {MAX_DEVICES} urządzeń; usuń któreś z listy')
-    device = {'id': previous['id'] if previous else str(uuid.uuid4()), 'name': ' '.join(str(name).split())[:60] or 'Urządzenie', 'endpoint': endpoint,
+    # the id stays with the device, the revision changes with every registration: late results of an old one are ignored
+    device = {'id': previous['id'] if previous else str(uuid.uuid4()), 'revision': str(uuid.uuid4()), 'name': ' '.join(str(name).split())[:60] or 'Urządzenie', 'endpoint': endpoint,
               'p256dh': p256dh, 'auth': auth, 'created': time.time(), 'last_ok': None, 'last_error': ''}
     data['devices'] = others + [device]
     _save(c, data)
     return device['id']
 
 
-def remove(c, ident):
+def remove(c, ident, revision=None):
+    """``revision``: remove only that registration (an answer from the push network); without it the owner removes the device."""
     data = load(c)
-    kept = [d for d in data['devices'] if d['id'] != ident] if data else []
+    kept = [d for d in data['devices'] if d['id'] != ident or (revision is not None and d['revision'] != revision)] if data else []
     if data is None or len(kept) == len(data['devices']):
         return False
     data['devices'] = kept
@@ -161,10 +163,10 @@ def remove(c, ident):
     return True
 
 
-def _mark(c, ident, error):
+def _mark(c, ident, revision, error):
     data = load(c)
     for device in data['devices'] if data else []:
-        if device['id'] == ident:
+        if device['id'] == ident and device['revision'] == revision:
             device['last_error'] = error
             if not error:
                 device['last_ok'] = time.time()
@@ -195,17 +197,28 @@ class Notifier:
             c.execute('BEGIN IMMEDIATE')
             action(c)
 
-    async def _to_device(self, device, private_key, payload, delays):
+    def _registered(self, ident):
+        with self.db() as c:
+            data = load(c)
+        return next((d for d in data['devices'] if d['id'] == ident), None) if data else None
+
+    async def _to_device(self, ident, private_key, payload, delays):
+        """'' sent, None when the owner removed the device meanwhile, otherwise the reason. The registration is read again
+        before every attempt: a removed device gets nothing more, a renewed one gets the alarm under its new keys. Only
+        a request already on its way cannot be called back."""
+        error = None
         async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=self.transport is None, transport=self.transport) as client:
-            for delay in (*delays, None):
+            for delay in (0, *delays):
+                if delay:
+                    await self.sleep(delay)
+                device = await asyncio.to_thread(self._registered, ident)
+                if device is None:
+                    return error if error == 'gone' else None
                 error = await deliver(device, private_key, payload, client)
-                if not error or error == 'gone' or delay is None:
+                revision = device['revision']
+                await asyncio.to_thread(self._write, lambda c: remove(c, ident, revision) if error == 'gone' else _mark(c, ident, revision, error))
+                if not error:
                     break
-                await self.sleep(delay)
-        if error == 'gone':
-            await asyncio.to_thread(self._write, lambda c: remove(c, device['id']))
-        else:
-            await asyncio.to_thread(self._write, lambda c: _mark(c, device['id'], error))
         return error
 
     async def send(self, title, body, *, tag, view, only=None, delays=RETRY_DELAYS):
@@ -216,7 +229,8 @@ class Notifier:
         data = await asyncio.to_thread(read)
         devices = [d for d in data['devices'] if only is None or d['id'] == only] if data else []
         payload = json.dumps({'title': title[:80], 'body': body[:300], 'tag': tag, 'view': view, 'at': int(time.time())}, ensure_ascii=False).encode()
-        results = await asyncio.gather(*(self._to_device(d, data['private_key'], payload, delays) for d in devices), return_exceptions=True)
+        results = await asyncio.gather(*(self._to_device(d['id'], data['private_key'], payload, delays) for d in devices), return_exceptions=True)
+        results = [result for result in results if result is not None]  # removed by the owner in the meantime
         sent = sum(result == '' for result in results)
         if devices:
             await asyncio.to_thread(self._write, lambda c: self.audit(c, 'push.sent', {'tag': tag, 'sent': sent, 'failed': len(results) - sent}))

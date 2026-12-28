@@ -1,5 +1,6 @@
 """CL-305: burner alarms as Web Push — encryption, signature, device list, delivery and what never leaves the server."""
 import asyncio
+import contextlib
 import json
 import sqlite3
 from contextlib import closing
@@ -147,6 +148,52 @@ def test_retry_unsubscribed_device_and_one_failure_not_stopping_the_others(clien
     assert attempts == {'gone': 1, 'flaky': 3, 'dead': 4, 'fine': 1}
     devices = {d['name']: d for d in client.get('/api/v1/push', headers=OWNER).json()['devices']}
     assert set(devices) == {'flaky', 'dead', 'fine'} and devices['dead']['last_error'] and not devices['flaky']['last_error']
+
+
+def test_removing_a_device_stops_the_remaining_attempts(client, app):
+    ident = add(client, Phone()).json()['id']
+    app.state.reply = lambda request: 503
+
+    async def removed_while_waiting(seconds):
+        with contextlib.closing(sqlite3.connect(app.state.path)) as c, c:
+            assert push.remove(c, ident) is True
+
+    app.state.notifier.sleep = removed_while_waiting
+    assert deliver(app) == {'sent': 0, 'failed': 0} and len(app.state.requests) == 1
+
+
+@pytest.mark.parametrize('late', [410, 503])
+def test_a_late_answer_does_not_touch_a_renewed_registration(client, app, late):
+    old, new = Phone(), Phone()
+    ident = add(client, old).json()['id']
+
+    def reply(request):
+        if len(app.state.requests) > 1:
+            return 201
+        with contextlib.closing(sqlite3.connect(app.state.path)) as c, c:  # the phone registers again during the request
+            assert push.add(c, APPLE, new.p256dh, new.auth, 'iPhone') == ident
+        return late
+
+    app.state.reply = reply
+    assert deliver(app, delays=()) == {'sent': 0, 'failed': 1}
+    device, = client.get('/api/v1/push', headers=OWNER).json()['devices']
+    assert device['id'] == ident and device['last_error'] == '' and device['last_ok'] is None
+    app.state.requests.clear()
+    app.state.reply = lambda request: 201
+    assert deliver(app) == {'sent': 1, 'failed': 0} and new.read(app.state.requests[-1].content)['title'] == 'Awaria'
+
+
+def test_an_alarm_reaches_a_phone_that_renewed_its_registration_between_attempts(client, app):
+    old, new = Phone(), Phone()
+    add(client, old)
+    app.state.reply = lambda request: 503 if len(app.state.requests) == 1 else 201
+
+    async def renewed(seconds):
+        with contextlib.closing(sqlite3.connect(app.state.path)) as c, c:
+            push.add(c, APPLE, new.p256dh, new.auth, 'iPhone')
+
+    app.state.notifier.sleep = renewed
+    assert deliver(app) == {'sent': 1, 'failed': 0} and new.read(app.state.requests[1].content)['title'] == 'Awaria'
 
 
 def test_redirects_are_not_followed(client, app):
