@@ -240,3 +240,74 @@ def test_stop_on_the_same_button_keeps_confirmation_and_cooldown(monkeypatch):
     with pytest.raises(HTTPException) as caught:
         asyncio.run(controller.execute(config, 1, 'stop', source='voice', actor='a', c_factory=None, audit=None))
     assert caught.value.status_code == 429 and sent == []
+
+
+# --------------------------------------------------------------------------- one button: the same press starts and stops
+
+class Button:
+    """A gate with one button, driven by a clock of its own."""
+
+    def __init__(self, monkeypatch, travel=20, **config):
+        self.now, self.sent, self.fail = 1000.0, [], False
+        monkeypatch.setattr(gate.time, 'time', lambda: self.now)
+        self.config = gate.GateConfig(driver='tuya_local', pulse=True, travel_seconds=travel, tuya_local=LOCAL, **config)
+        self.controller = gate.Controller()
+        self.controller._driver_cache = (1, self)
+
+    live = False
+
+    async def command(self, action, state):
+        self.sent.append(action)
+        if self.fail:
+            raise TimeoutError
+        return {'state': 'opening', 'external_request_sent': False}
+
+    def run(self, action, after=0.0, **extra):
+        self.now += after
+        return asyncio.run(self.controller.execute(self.config, 1, action, source='voice', actor='a', c_factory=lambda: contextlib.nullcontext(sqlite3_stub), audit=lambda *a: None, **extra))
+
+    def refused(self, after=0.0):
+        count = len(self.sent)
+        with pytest.raises(HTTPException) as caught:
+            self.run('stop', after)
+        assert caught.value.status_code == 409 and len(self.sent) == count and 'Nie wiem' in caught.value.detail
+
+
+def test_stop_presses_the_button_of_a_moving_gate_without_question_or_cooldown(monkeypatch):
+    button = Button(monkeypatch, require_confirmation=True, cooldown_seconds=60)
+    token = button.run('toggle')['confirm_token']
+    button.run('toggle', confirm_token=token)
+    result = button.run('stop', 3)
+    assert result['status'] == 'executed' and result['gate']['state'] == 'stopped' and button.sent == ['open', 'open']
+    button.refused(1)  # a second "stop" would start it again
+
+
+def test_stop_never_starts_a_gate_that_may_be_standing(monkeypatch):
+    button = Button(monkeypatch, cooldown_seconds=0)
+    button.refused()                    # nothing known after a start of JARVIS
+    button.run('toggle')
+    button.refused(16)                  # close to the end of travel (20 s) it may already stand
+    button.run('toggle', 60)
+    button.run('toggle', 3)             # the owner stopped it with "brama"
+    button.refused(1)
+    button.run('toggle', 60)            # started half way: the run is shorter than usual
+    button.refused(3)
+    button.run('toggle', 60)            # from the end of travel again
+    assert button.run('stop', 3)['gate']['state'] == 'stopped'
+
+
+def test_unanswered_signal_is_not_repeated_by_stop(monkeypatch):
+    button = Button(monkeypatch, cooldown_seconds=0)
+    button.run('toggle')
+    button.fail = True
+    with pytest.raises(HTTPException):
+        button.run('stop', 2)
+    button.fail = False
+    button.refused(1)
+
+
+def test_a_configured_but_unchecked_stop_signal_is_not_replaced_by_the_button(monkeypatch):
+    button = Button(monkeypatch, cooldown_seconds=0)
+    button.config = button.config.model_copy(update={'tuya_local': gate.TuyaLocalDriver(**LOCAL, stop_dp=2)})
+    button.run('stop')
+    assert button.sent == ['stop']

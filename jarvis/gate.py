@@ -526,6 +526,8 @@ class Controller:
         self.pending: dict[str, tuple[str, float]] = {}
         self.lock = asyncio.Lock()
         self._driver_cache: tuple[int, object] | None = None
+        self.moving_until = 0.0  # one-button gate: JARVIS started it from the end of its travel, so it surely still moves
+        self.midway = False      # it was stopped on the way, so the next run is shorter than travel_seconds
 
     def driver(self, config: GateConfig, revision: int):
         if config.driver == 'disabled':
@@ -576,6 +578,15 @@ class Controller:
                     raise HTTPException(502, 'Gate controller is unreachable') from None
                 self.state['state'] = result['state']
             return self.describe(config, result)
+        if action == 'stop' and config.pulse and not separate_stop(config):
+            # One button (owner, 2026-12-28): pressing it during movement stops the gate, but the same press starts a standing
+            # one. So it is sent only while the gate surely moves; the lock makes it wait for an impulse just being sent.
+            async with self.lock:
+                if self.settle(config)['state'] == 'impulse' and time.time() < self.moving_until:
+                    self.pending.clear()
+                    return await self._send(config, driver, action, source, actor, c_factory, audit, press_button=True)
+            if not stop_signal(config):
+                raise HTTPException(409, STOP_UNSURE)
         # A verified separate stop can only make the gate safer: no question, no cooldown. It still waits for a command
         # being sent right now (self.lock, up to the driver's timeout), or it could overtake it and the gate would move on.
         urgent = action == 'stop' and separate_stop(config)
@@ -588,29 +599,41 @@ class Controller:
         async with self.lock:
             if not urgent and time.time() - self.last_command < config.cooldown_seconds:
                 raise HTTPException(429, 'Gate cooldown active; wait ' + str(config.cooldown_seconds) + ' s between commands')
-            self.last_command = time.time()
-            try:
-                if action == 'toggle' and not isinstance(driver, Simulator):
-                    # the impulse is the configured "open" signal (Settings → Brama → Sygnał przycisku Brama)
-                    result = dict(await driver.command('open', self.settle(config)), state='impulse')
-                else:
-                    result = await driver.command(action, self.settle(config))
-                outcome = 'ok'
-            except HTTPException as exc:
-                outcome = 'error'
-                with c_factory() as c:
-                    record(c, action, source, actor, outcome, {'detail': exc.detail, 'driver': config.driver})
-                    audit(c, 'gate.failed', {'action': action, 'source': source, 'driver': config.driver})
-                raise
-            except (httpx.HTTPError, network.NetworkDenied, TimeoutError, ValueError, OSError):
-                with c_factory() as c:
-                    record(c, action, source, actor, 'error', {'detail': 'unreachable', 'driver': config.driver})
-                    audit(c, 'gate.failed', {'action': action, 'source': source, 'driver': config.driver})
-                raise HTTPException(502, 'Gate controller is unreachable') from None
-            self.state.update(state=result['state'], changed=time.time(), last_action=action, last_result=outcome)
+            return await self._send(config, driver, action, source, actor, c_factory, audit)
+
+    async def _send(self, config, driver, action, source, actor, c_factory, audit, press_button=False):
+        """One signal to the gate; the caller holds the lock."""
+        self.last_command = now = time.time()
+        button = config.pulse and not isinstance(driver, Simulator)
+        running, self.moving_until = button and self.settle(config)['state'] == 'impulse', 0.0  # an unanswered signal leaves it unsure
+        try:
+            if press_button:
+                result = dict(await driver.command('open', self.state), state='stopped')
+            elif action == 'toggle' and not isinstance(driver, Simulator):
+                # the impulse is the configured "open" signal (Settings → Brama → Sygnał przycisku Brama)
+                result = dict(await driver.command('open', self.settle(config)), state='impulse')
+            else:
+                result = await driver.command(action, self.settle(config))
+            outcome = 'ok'
+        except HTTPException as exc:
+            outcome = 'error'
             with c_factory() as c:
-                record(c, action, source, actor, outcome, {'driver': config.driver, 'external_request_sent': result['external_request_sent']})
-                audit(c, 'gate.command', {'action': action, 'source': source, 'driver': config.driver, 'live': driver.live})
+                record(c, action, source, actor, outcome, {'detail': exc.detail, 'driver': config.driver})
+                audit(c, 'gate.failed', {'action': action, 'source': source, 'driver': config.driver})
+            raise
+        except (httpx.HTTPError, network.NetworkDenied, TimeoutError, ValueError, OSError):
+            with c_factory() as c:
+                record(c, action, source, actor, 'error', {'detail': 'unreachable', 'driver': config.driver})
+                audit(c, 'gate.failed', {'action': action, 'source': source, 'driver': config.driver})
+            raise HTTPException(502, 'Gate controller is unreachable') from None
+        if button:
+            if action == 'toggle' and not running and not self.midway:
+                self.moving_until = now + config.travel_seconds * SURELY_MOVING
+            self.midway = running or action == 'stop'
+        self.state.update(state=result['state'], changed=time.time(), last_action=action, last_result=outcome)
+        with c_factory() as c:
+            record(c, action, source, actor, outcome, {'driver': config.driver, 'external_request_sent': result['external_request_sent']})
+            audit(c, 'gate.command', {'action': action, 'source': source, 'driver': config.driver, 'live': driver.live})
         return {'status': 'executed', 'action': action, 'external_request_sent': result['external_request_sent'], 'gate': self.describe(config, result)}
 
     def describe(self, config: GateConfig, result=None):
@@ -623,6 +646,16 @@ class Controller:
         if result and 'values' in result:
             data['values'] = result['values']
         return data
+
+
+SURELY_MOVING = 0.8  # part of travel_seconds in which the button may be pressed as "stop"
+STOP_UNSURE = ('Nie wiem, czy brama jest teraz w ruchu, a jej przycisk stojącą bramę by uruchomił. '
+               'Zatrzymaj ją pilotem albo przyciskiem, albo powiedz „uruchom bramę”')
+
+
+def stop_signal(config: GateConfig):
+    driver = config.selected()
+    return any(getattr(driver, name, None) for name in ('stop_url', 'stop_service', 'stop_code', 'stop_dp'))
 
 
 def separate_stop(config: GateConfig):

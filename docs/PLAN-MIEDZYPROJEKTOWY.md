@@ -27,4 +27,7 @@ CL-201–207 zależą od odpowiednich GPT-201–206, CL-401–406 od GPT-3xx i G
 |---|---|---|---|---|
 | CL-301 | `jarvis/gate.py`, `jarvis/live_voice.py` | — | Model nie potwierdza za właściciela; osobny „stop” bez opóźnień; próba z prawdziwą bramą | W TOKU: kod do recenzji (gałąź `feature/cl-301-potwierdzenie-bramy`), brama NOT_RUN |
 
-DECYZJA ANDREASA (CL-301): czy naciśnięcie przycisku w trakcie ruchu zatrzymuje bramę? Jeśli tak, „Jarvis, stop” może w trakcie ruchu wysłać impuls.
+Decyzje Andreasa z 2026-12-28:
+
+- **CL-301:** naciśnięcie przycisku w trakcie ruchu zatrzymuje bramę. „Jarvis, stop” wysyła impuls od razu, ale tylko gdy brama na pewno jedzie.
+- **CL-104 / CL-106 / GPT-104:** przyjęcie auta wolno zapisać po samym „tak” powiedzianym głosem, bez kliknięcia. Kanał `voice` w dowodzie jest więc dozwolony. Nadal obowiązuje: odczytanie podsumowania z `display`, dopiero potem wyraźne „tak” w transkrypcji; cisza i niejasna mowa to brak zgody.
