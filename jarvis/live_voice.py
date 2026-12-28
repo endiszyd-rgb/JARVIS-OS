@@ -450,14 +450,12 @@ class Session:
         """Called before the command's task starts: an interruption may be the very next message."""
         signature = action_signature(name, args)
         if signature or tool_catalog.is_device(name) and isinstance(args, dict) and args.get('akcja') == 'stop':
-            self.actions[call_id] = {'name': name, 'signature': signature, 'replaces': self.replaced_by(name, signature), 'interrupted': False,
+            self.actions[call_id] = {'name': name, 'signature': signature, 'replaces': self.replaced_by(name, signature), 'replayed': False, 'interrupted': False,
                                      'ended': None, 'result': None, 'done': asyncio.Event()}
 
     def replaced_by(self, name, signature):
         """Earlier commands on the same thing that a new, different one makes out of date, once it is really carried out:
         after "zamknij" the result of "otwórz" no longer describes the gate, and asking for it again is a new request."""
-        if signature and any(a['interrupted'] and a['signature'] == signature for a in self.actions.values()):
-            return ()  # the model is repeating what was interrupted, not moving on
         return tuple(call_id for call_id, a in self.actions.items()
                      if tool_catalog.same_thing(a['name'], name) and (a['signature'] != signature if tool_catalog.is_device(name) else a['name'] != name)
                      and (a['interrupted'] or a['ended'] is not None))
@@ -472,11 +470,15 @@ class Session:
                 break
             if action['interrupted'] and action['signature'] == signature:
                 await action['done'].wait()
-                later = [a for a in self.actions.values() if earlier_id in a['replaces']]
+                # only commands given before this one: each waits for earlier ones, so two repeats never wait for each other
+                before = list(self.actions)[:list(self.actions).index(call_id)] if call_id in self.actions else []
+                later = [self.actions[other_id] for other_id in before if earlier_id in self.actions[other_id]['replaces']]
                 for other in later:
                     await other['done'].wait()
                 self.actions.pop(earlier_id, None)
-                if action['result'] is not None and not any(other['result'] is not None for other in later):
+                if action['result'] is not None and not any(other['result'] is not None and not other['replayed'] for other in later):
+                    if call_id in self.actions:
+                        self.actions[call_id]['replayed'] = True  # answered from memory, nothing was carried out
                     return {**action['result'], 'juz_wykonano': 'To samo polecenie wykonało się przed chwilą, gdy właściciel przerwał. '
                             'Nie wykonano go drugi raz; powiedz to i ponów tylko na jego wyraźną prośbę.'}
         return None

@@ -194,3 +194,22 @@ def test_a_repeat_waits_for_the_opposite_command_still_running(ok):
 
     calls, sent = run(script, lambda args: {'blad': 'x'} if args == close and not ok else {'wykonano': 'toggle'})
     assert calls == ([OPEN, close, OPEN] if ok else [OPEN, close]) and ('juz_wykonano' in sent['c']) is not ok
+
+
+@pytest.mark.parametrize('at_once', [True, False])
+def test_alternating_commands_are_all_carried_out_although_each_was_interrupted(at_once):
+    first, second = {'akcja': 'otworz'}, {'akcja': 'zamknij'}
+
+    async def script(put, release, session):
+        release.set()
+        await put(('tool_call', 'a', 'brama', first), ('interrupted',))
+        await put(('tool_call', 'b', 'brama', second), ('interrupted',))
+        last = [('tool_call', 'c', 'brama', first), ('tool_call', 'd', 'brama', second)]
+        if at_once:
+            await put(*last)
+        else:
+            for event in last:
+                await put(event)
+
+    calls, sent = run(script, lambda args: {'wykonano': args['akcja']})
+    assert calls == [first, second, first, second] and not any('juz_wykonano' in answer for answer in sent.values())
