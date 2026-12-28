@@ -21,10 +21,10 @@ VALUES = {**EXPECTED, 'owner_id': 'owner', 'session_id': 's1', 'turn_id': 't3', 
 def test_vectors(case):
     public = {DATA['kid']: Ed25519PublicKey.from_public_bytes(owner_proof._unb64(DATA['public_key']))}
     if case['result'] == 'ok':
-        assert owner_proof.verify(public, case['proof'], case['expected'], now=case['now'])['turn_id'] == 'turn_7'
+        assert owner_proof.verify(public, case['proof'], case['expected'], now=case['now'], channels=tuple(case['channels']))['turn_id'] == 'turn_7'
     else:
         with pytest.raises(owner_proof.ProofError, match='^' + case['result'] + '$'):
-            owner_proof.verify(public, case['proof'], case['expected'], now=case['now'])
+            owner_proof.verify(public, case['proof'], case['expected'], now=case['now'], channels=tuple(case['channels']))
 
 
 NODE = """
@@ -75,7 +75,8 @@ def test_issue_refuses_incomplete_or_invented_values_and_every_proof_is_unique()
 def test_server_policy_can_refuse_voice_and_must_check_every_binding():
     proof = owner_proof.issue(KEY, now=1000, **{**VALUES, 'channel': 'voice'})
     with pytest.raises(owner_proof.ProofError, match='channel'):
-        owner_proof.verify(KEYS, proof, EXPECTED, now=1010, channels=('panel',))
+        owner_proof.verify(KEYS, proof, EXPECTED, now=1010)
+    assert owner_proof.verify(KEYS, proof, EXPECTED, now=1010, channels=('panel', 'voice'))['channel'] == 'voice'
     with pytest.raises(TypeError):
         owner_proof.verify(KEYS, proof, {k: v for k, v in EXPECTED.items() if k != 'generation'}, now=1010)
 
