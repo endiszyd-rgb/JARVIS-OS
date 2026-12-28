@@ -11,10 +11,10 @@ Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie m
 ## Niewydane — brama: potwierdzenie i „stop”, część CL-301 (2026-12-28)
 
 - **Model nie potwierdzi ruchu bramy sam.** Samo `potwierdzone=true` nie jest dowodem. Ruch wymaga otwartego pytania o tę samą akcję, zadanego w poprzedniej turze, i wyraźnego „tak” właściciela w transkrypcji. Cisza, hałas, niejasna mowa i „nie” w tym samym zdaniu oznaczają brak zgody; JARVIS pyta wtedy ponownie. Jedno „tak” to jeden ruch.
-- **„Stop” bez pytania i bez przerwy** działa tylko po zaznaczeniu w *Ustawienia → Brama* „Stop ma osobny sygnał, sprawdzony na bramie”. Różne adresy lub nazwy tego nie dowodzą. Domyślnie wyłączone. „Stop” na przycisku ruchu nigdy nie jest tak traktowany.
+- **„Stop” bez pytania i bez przerwy** działa tylko po zaznaczeniu w *Ustawienia → Brama* „Stop ma osobny sygnał, sprawdzony na bramie”. Różne adresy lub nazwy tego nie dowodzą. Domyślnie wyłączone. Zmiana urządzenia lub sygnałów kasuje zaznaczenie. „Stop” na przycisku ruchu nigdy nie jest tak traktowany.
 - **„Stop” na bramie z jednym przyciskiem** (decyzja właściciela z 2026-12-28: naciśnięcie w trakcie ruchu zatrzymuje bramę). JARVIS od razu wysyła impuls, bez pytania i bez przerwy, ale tylko gdy sam uruchomił bramę z położenia krańcowego i minęło mniej niż 80% ustawionego „czasu ruchu”. W każdym innym przypadku odmawia i mówi dlaczego, bo ten sam impuls uruchomiłby stojącą bramę. Drugie „stop” nic nie wysyła. Po starcie JARVIS-a, błędzie sterownika i zmianie ustawień bramy pierwszy przejazd musi się skończyć, zanim „stop” zacznie działać, bo wcześniej nie wiadomo, skąd brama ruszyła.
 
-Wykonane kontrole: `pytest -q` **1252 PASS / 78 skip** (`tests/test_gate_confirmation.py`, 43), vitest, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1263 PASS / 78 skip** (`tests/test_gate_confirmation.py`, 51), vitest, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcji Gemini (do 1,5 s oczekiwania), więc w hałasie JARVIS może zapytać drugi raz. To nie jest rozpoznanie głosu właściciela. „Stop” czeka na polecenie właśnie wysyłane do sterownika (do limitu czasu sterownika, kilkanaście sekund). Do awaryjnego zatrzymania służy pilot lub przycisk. „Czas ruchu” trzeba ustawić na prawdziwy czas otwierania (domyślnie 15 s), bo za długi pozwoliłby uruchomić bramę, która już stanęła. JARVIS nie widzi, że ktoś zatrzymał ją pilotem.
 

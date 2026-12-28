@@ -162,6 +162,7 @@ class GateConfig(Strict):
         return data
 
 
+SECTIONS = {'http': 'http', 'tuya_cloud': 'tuya', 'tuya_local': 'tuya_local', 'home_assistant': 'home_assistant'}
 SECRET_FIELDS = {'http': ('password',), 'tuya': ('access_secret',), 'tuya_local': ('local_key',), 'home_assistant': ('token',)}
 
 
@@ -215,8 +216,17 @@ def save(c, incoming: dict, expected_revision: int | None = None) -> tuple[GateC
     except (ValidationError, TypeError) as exc:
         raise HTTPException(422, 'Invalid gate configuration: ' + summarize(exc)) from None
     config.selected()
+    if previous.stop_verified and signals(config) != signals(previous):
+        config = config.model_copy(update={'stop_verified': False})  # it was checked on another device or signal
     c.execute('UPDATE device_config SET value=?,revision=revision+1,updated=? WHERE id=?', (config.model_dump_json(), time.time(), 'gate'))
     return config, revision + 1
+
+
+def signals(config: GateConfig):
+    """What the owner's check of "stop" was about: the device and every signal it gets. A renewed password or key is not a
+    different gate; another connection to it is, because the signals are then named differently."""
+    section = config.selected()
+    return config.driver, config.pulse, section.model_dump(exclude=set(SECRET_FIELDS.get(SECTIONS.get(config.driver), ()))) if section else None
 
 
 def summarize(exc):
