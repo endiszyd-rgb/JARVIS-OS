@@ -356,3 +356,28 @@ def test_a_position_sensor_does_not_hide_a_movement(monkeypatch, seen):
     button.refused(1)
     button.run('toggle', 60)            # from half way
     button.refused(1)
+
+
+def saved_config(client):
+    return client.get('/api/v1/devices/gate/config').json()['config']
+
+
+@pytest.mark.parametrize('change', [
+    {'tuya_local': {'address': '192.168.1.51'}}, {'tuya_local': {'device_id': 'other12345678901'}}, {'tuya_local': {'stop_dp': 3}}, {'tuya_local': {'stop_value': False}},
+    {'tuya_local': {'open_dp': 4}}, {'pulse': True}, {'driver': 'http', 'http': {**HTTP, 'stop_url': 'http://10.0.0.2/stop'}}])
+def test_another_device_or_signal_must_be_checked_again(client, change):
+    config = {'driver': 'tuya_local', 'stop_verified': True, 'tuya_local': {**LOCAL, 'stop_dp': 2}}
+    configure(client, **config)
+    assert saved_config(client)['stop_verified'] is True  # ticked in the same save as the first setup
+    changed = {**config, **{k: {**config.get(k, {}), **v} if isinstance(v, dict) else v for k, v in change.items()}}
+    configure(client, **changed)
+    assert saved_config(client)['stop_verified'] is False
+    configure(client, **changed)  # the owner checked it and ticked the box again
+    assert saved_config(client)['stop_verified'] is True
+
+
+def test_settings_that_do_not_touch_the_signals_keep_the_check(client):
+    config = {'driver': 'tuya_local', 'stop_verified': True, 'tuya_local': {**LOCAL, 'stop_dp': 2}}
+    configure(client, **config)
+    configure(client, **{**config, 'name': 'Brama 1', 'travel_seconds': 20, 'tuya_local': {**config['tuya_local'], 'local_key': 'n' * 16}})
+    assert saved_config(client)['stop_verified'] is True
