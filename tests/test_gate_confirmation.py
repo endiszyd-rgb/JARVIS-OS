@@ -1,0 +1,161 @@
+"""CL-301: the model cannot confirm a gate movement by itself, and a real stop signal is never delayed."""
+import asyncio
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from jarvis import gate, live_voice
+from jarvis.main import create_app
+from tests.test_live_interruption import Provider
+
+OPEN = {'akcja': 'uruchom'}
+YES = {'akcja': 'uruchom', 'potwierdzone': True}
+
+
+def confirmed(*between, prompt=None):
+    """Runs: command → question → ``between`` → model says potwierdzone=true. True when that flag reached the gate."""
+    async def scenario():
+        provider, seen = Provider(), []
+
+        async def tool(args):
+            seen.append(args)
+            return {'wykonano': 'toggle'} if args.get('potwierdzone') else {'wymaga_potwierdzenia': 'Uruchomić bramę?'}
+
+        async def ignore(kind, payload):
+            pass
+
+        session = live_voice.Session(provider, {'brama': tool}, ignore, 60)
+        provider.send_text = lambda text: asyncio.sleep(0)
+        pump = asyncio.create_task(session.pump_provider())
+        for event in (('user_text', 'uruchom bramę'), ('tool_call', 'a', 'brama', OPEN)):
+            await provider.queue.put(event)
+        await asyncio.sleep(0.02)
+        for event in between:
+            if event[0] == 'typed':
+                await session.from_client_text(event[1])
+            else:
+                await provider.queue.put(event)
+        await provider.queue.put(('tool_call', 'b', 'brama', YES))
+        await asyncio.sleep(0.02)
+        await provider.queue.put(None)
+        await pump
+        return seen[1].get('potwierdzone') is True
+    return asyncio.run(scenario())
+
+
+END = ('turn_complete',)
+
+
+@pytest.mark.parametrize('between', [
+    [END, ('user_text', 'tak')],
+    [END],                                              # transcripts may be late or missing
+    [('interrupted',), ('user_text', 'Tak.')],          # answered before the question was finished
+    [END, ('user_text', 'ta'), ('user_text', 'k')],
+    [END, ('user_text', 'nie'), ('user_text', 'tak')],  # changed his mind
+    [('typed', 'tak')]])
+def test_the_owners_answer_confirms(between):
+    assert confirmed(*between) is True
+
+
+@pytest.mark.parametrize('between', [
+    [],                                                 # the model answers its own question
+    [('jarvis_text', 'Uruchomić bramę?'), ('user_text', 'uruchom bramę')],  # late transcript of the command itself
+    [END, ('user_text', 'nie')],
+    [END, ('user_text', 'n'), ('user_text', 'ie')],
+    [END, ('user_text', 'uruchom bramę'), ('user_text', 'nie trzeba')],
+    [END, ('user_text', 'tak'), ('user_text', 'stop')],
+    [('typed', 'nie')]])
+def test_the_model_alone_or_a_refusal_does_not_confirm(between):
+    assert confirmed(*between) is False
+
+
+def test_confirmation_sent_together_with_the_command_does_not_count():
+    async def scenario():
+        provider, seen = Provider(), []
+
+        async def tool(args):
+            seen.append(args)
+            return {'wymaga_potwierdzenia': 'Uruchomić bramę?'}
+
+        async def ignore(kind, payload):
+            pass
+
+        session = live_voice.Session(provider, {'brama': tool}, ignore, 60)
+        for event in (END, ('tool_call', 'a', 'brama', OPEN), ('tool_call', 'b', 'brama', YES), None):
+            await provider.queue.put(event)
+        await session.pump_provider()
+        await asyncio.sleep(0.02)
+        return seen
+    assert asyncio.run(scenario()) == [OPEN, OPEN]
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(tmp_path / 'gate.db', 'k' * 40), base_url='http://127.0.0.1:17321', headers={'X-Jarvis-Key': 'k' * 40}) as c:
+        yield c
+
+
+def configure(client, **config):
+    revision = client.get('/api/v1/devices/gate/config').json()['revision']
+    response = client.put('/api/v1/devices/gate/config', json={'revision': revision, 'config': config})
+    assert response.status_code == 200, response.text
+
+
+def command(client, action, **body):
+    return client.post('/api/v1/devices/gate/command', json={'action': action, **body})
+
+
+def test_separate_stop_works_at_once_and_cancels_a_waiting_question(client):
+    configure(client, driver='simulator', require_confirmation=True, cooldown_seconds=60)
+    first = command(client, 'open').json()
+    assert command(client, 'open', confirm_token=first['confirm_token']).json()['gate']['state'] == 'opening'
+    waiting = command(client, 'close').json()
+    stopped = command(client, 'stop')
+    assert stopped.status_code == 200 and stopped.json()['status'] == 'executed' and stopped.json()['gate']['state'] == 'stopped'
+    assert command(client, 'close', confirm_token=waiting['confirm_token']).json()['status'] == 'confirmation_required'
+    assert command(client, 'stop').json()['status'] == 'executed'  # repeating it is harmless
+
+
+def test_movement_still_needs_the_cooldown_after_a_stop(client):
+    configure(client, driver='simulator', cooldown_seconds=60)
+    assert command(client, 'stop').status_code == 200 and command(client, 'open').status_code == 429
+
+
+HTTP = {'open_url': 'http://10.0.0.2/open'}
+TUYA = {'client_id': 'abcdefgh12345678', 'client_secret': 'x' * 32, 'device_id': 'device1234567890'}
+LOCAL = {'address': '192.168.1.50', 'device_id': 'device1234567890', 'local_key': 'k' * 16}
+
+
+@pytest.mark.parametrize('config,separate', [
+    ({'driver': 'http', 'http': HTTP}, False),
+    ({'driver': 'http', 'http': {**HTTP, 'stop_url': 'http://10.0.0.2/open'}}, False),
+    ({'driver': 'http', 'http': {**HTTP, 'stop_url': 'http://10.0.0.2/stop'}}, True),
+    ({'driver': 'tuya_local', 'tuya_local': LOCAL}, False),
+    ({'driver': 'tuya_local', 'tuya_local': {**LOCAL, 'stop_dp': 1}}, False),
+    ({'driver': 'tuya_local', 'pulse': True, 'tuya_local': {**LOCAL, 'stop_dp': 1, 'stop_value': 'stop'}}, False),
+    ({'driver': 'tuya_local', 'tuya_local': {**LOCAL, 'stop_dp': 1, 'stop_value': 'stop'}}, True),
+    ({'driver': 'tuya_local', 'pulse': True, 'tuya_local': {**LOCAL, 'stop_dp': 2}}, True),
+    ({'driver': 'disabled'}, False)])
+def test_only_a_stop_that_cannot_start_the_gate_is_urgent(config, separate):
+    assert gate.separate_stop(gate.GateConfig(**config)) is separate
+
+
+def test_stop_on_the_same_button_keeps_confirmation_and_cooldown(monkeypatch):
+    config = gate.GateConfig(driver='tuya_local', pulse=True, require_confirmation=True, tuya_local={**LOCAL, 'stop_dp': 1})
+    controller, sent = gate.Controller() if hasattr(gate, 'Controller') else gate.GateController(), []
+
+    class Driver:
+        live = False
+
+        async def command(self, action, state):
+            sent.append(action)
+
+    controller._driver_cache = (1, Driver())
+    result = asyncio.run(controller.execute(config, 1, 'stop', source='voice', actor='a', c_factory=None, audit=None))
+    assert result['status'] == 'confirmation_required' and sent == []
+    controller.last_command = __import__('time').time()
+    config.require_confirmation = False
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(controller.execute(config, 1, 'stop', source='voice', actor='a', c_factory=None, audit=None))
+    assert caught.value.status_code == 429 and sent == []

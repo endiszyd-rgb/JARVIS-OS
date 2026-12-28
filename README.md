@@ -1,3 +1,12 @@
+## Niewydane — brama: potwierdzenie i „stop”, część CL-301 (2026-12-28)
+
+- **Model nie potwierdzi ruchu bramy sam.** `potwierdzone=true` liczy się dopiero w nowej turze, czyli gdy właściciel mógł usłyszeć pytanie i odpowiedzieć. Usłyszana odmowa („nie”, „stop”, „nie trzeba”) zawsze wygrywa. Brak transkrypcji nie blokuje, bo Gemini nie gwarantuje jej kolejności.
+- **„Stop” z osobnym sygnałem działa od razu**: bez pytania, bez przerwy po poprzednim poleceniu, i unieważnia czekające pytanie o ruch. Gdy „stop” jest na tym samym przycisku co otwieranie, zostają potwierdzenie i przerwa, bo impuls mógłby ruszyć stojącą bramę.
+
+Wykonane kontrole: `pytest -q` **1194 PASS / 78 skip** (nowe `tests/test_gate_confirmation.py`, 26). Panel bez zmian.
+
+Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. To ochrona przed samowolą modelu, nie rozpoznanie głosu właściciela. Brama jednoprzyciskowa bez sygnału „stop” nadal odpowiada, że go nie skonfigurowano.
+
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).

@@ -575,12 +575,16 @@ class Controller:
                     raise HTTPException(502, 'Gate controller is unreachable') from None
                 self.state['state'] = result['state']
             return self.describe(config, result)
-        if config.require_confirmation and not self.consume(action, confirm_key or source, confirm_token):
+        # A separate stop signal can only make the gate safer: no question, no waiting after the previous command.
+        urgent = action == 'stop' and separate_stop(config)
+        if urgent:
+            self.pending.clear()  # an earlier "Uruchomić bramę?" must not be answered after a stop
+        if config.require_confirmation and not urgent and not self.consume(action, confirm_key or source, confirm_token):
             token = self.confirmation(action, confirm_key or source)
             return {'status': 'confirmation_required', 'action': action, 'confirm_token': token, 'expires_in': 12,
                     'prompt': {'open': 'Otworzyć bramę?', 'close': 'Zamknąć bramę?', 'stop': 'Zatrzymać bramę?', 'toggle': 'Uruchomić bramę?'}[action], 'gate': self.describe(config)}
         async with self.lock:
-            if time.time() - self.last_command < config.cooldown_seconds:
+            if not urgent and time.time() - self.last_command < config.cooldown_seconds:
                 raise HTTPException(429, 'Gate cooldown active; wait ' + str(config.cooldown_seconds) + ' s between commands')
             self.last_command = time.time()
             try:
@@ -617,6 +621,26 @@ class Controller:
         if result and 'values' in result:
             data['values'] = result['values']
         return data
+
+
+def separate_stop(config: GateConfig):
+    """True when "stop" is its own signal. A stop wired to the same button as open/close would start a standing gate,
+    so it keeps the normal confirmation and cooldown."""
+    driver = config.selected()
+    if config.driver == 'simulator':
+        return True
+    if config.driver == 'http':
+        return bool(driver.stop_url) and driver.stop_url not in (driver.open_url, driver.close_url)
+    if config.driver == 'home_assistant':
+        return bool(driver.stop_service) and driver.stop_service not in (driver.open_service, driver.close_service)
+    if config.driver == 'tuya_cloud':
+        stop, used = (driver.stop_code, driver.stop_value), ((driver.open_code, driver.open_value), (driver.close_code, driver.close_value))
+    elif config.driver == 'tuya_local':
+        stop, used = (driver.stop_dp, driver.stop_value), ((driver.open_dp, driver.open_value), (driver.close_dp, driver.close_value))
+    else:
+        return False
+    # on a one-button gate any value written to the button's own channel may be the impulse
+    return bool(stop[0]) and (stop[0] not in {u[0] for u in used} if config.pulse else stop not in used)
 
 
 LABELS = {'unknown': 'nieznany', 'open': 'otwarta', 'closed': 'zamknięta', 'opening': 'otwiera się', 'closing': 'zamyka się', 'stopped': 'zatrzymana', 'impulse': 'ruszona'}

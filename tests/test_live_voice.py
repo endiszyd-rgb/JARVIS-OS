@@ -50,6 +50,8 @@ class FakeProvider(live_voice.LiveProvider):
         response = responses[0]['response']
         if 'wymaga_potwierdzenia' in response:
             await self.queue.put(('jarvis_text', 'Uruchomić bramę?'))
+            await self.queue.put(('turn_complete',))
+            await self.queue.put(('user_text', 'tak'))
             await self.queue.put(('tool_call', 'c2', 'brama', {'akcja': 'uruchom', 'potwierdzone': True}))
         else:
             await self.queue.put(('jarvis_text', 'Brama ruszyła.'))

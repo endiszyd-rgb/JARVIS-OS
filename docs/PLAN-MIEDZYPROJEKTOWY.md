@@ -22,3 +22,9 @@ Gałąź: `feature/cl-1-fundamenty`. Wyniki testów i ograniczenia: wpis w `READ
 ## Sprinty 2–5
 
 CL-201–207 zależą od odpowiednich GPT-201–206, CL-401–406 od GPT-3xx i GPT-4xx. CL-301–308 nie zależą od AutoLogiki; istniejące sterowniki bramy, palnika i paczka Raspberry są punktem wyjścia. Szczegóły dopisujemy przy starcie sprintu.
+
+| ID | Zakres plików | Zależy od | Kryterium odbioru | Stan |
+|---|---|---|---|---|
+| CL-301 | `jarvis/gate.py`, `jarvis/live_voice.py` | — | Model nie potwierdza za właściciela; osobny „stop” bez opóźnień; próba z prawdziwą bramą | W TOKU: kod do recenzji (gałąź `feature/cl-301-potwierdzenie-bramy`), brama NOT_RUN |
+
+DECYZJA ANDREASA (CL-301): czy naciśnięcie przycisku w trakcie ruchu zatrzymuje bramę? Jeśli tak, „Jarvis, stop” może w trakcie ruchu wysłać impuls.

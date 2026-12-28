@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import intents
+
 log = logging.getLogger('jarvis.live')
 
 SECRET_MASK = '••••••••'
@@ -428,6 +430,9 @@ class Session:
         self.transcript = []
         self.tool_count = 0
         self.tool_log = []
+        self.turns = 0             # JARVIS finished speaking or was cut in: the owner had a chance to answer
+        self.gate_prompt = None    # turn in which the confirmation question was handed to the model
+        self.heard = []            # what the owner said since that question
         self.actions = {}  # call id → command in progress or just finished, see hold_repeat()
         self.started_at = time.time()
         self.user_spoke_at = None
@@ -449,6 +454,8 @@ class Session:
     async def from_client_text(self, text: str):
         text = text.strip()[:2000]
         if text:
+            self.turns += 1
+            self.heard = [text]
             self._append('user', text)
             self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
             await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': text, 'final': True})
@@ -461,6 +468,22 @@ class Session:
             recent = action['ended'] is None or now - action['ended'] <= INTERRUPTED_GRACE_SECONDS
             if recent and (call_ids is None or call_id in call_ids):
                 action['interrupted'] = True
+
+    def owner_may_have_confirmed(self):
+        """``potwierdzone`` is set by the model, so it counts only after the question could have been asked and answered:
+        a call in the same turn as the question is the model answering itself. A transcribed refusal always wins;
+        a missing transcript does not block, because Gemini sends transcripts without any ordering guarantee."""
+        if self.gate_prompt is None or self.turns == self.gate_prompt:
+            return False
+        answers = [intent.kind for text in [''.join(self.heard), *self.heard]
+                   if (intent := intents.parse(text)) and intent.kind in ('confirm', 'cancel')]
+        return not answers or answers[-1] != 'cancel'
+
+    def checked_args(self, name, args):
+        args = args if isinstance(args, dict) else {}
+        if name == 'brama' and 'potwierdzone' in args and not (args['potwierdzone'] is True and self.owner_may_have_confirmed()):
+            return {k: v for k, v in args.items() if k != 'potwierdzone'}
+        return args
 
     def register(self, call_id, name, args):
         """Called before the command's task starts: an interruption may be the very next message."""
@@ -516,6 +539,8 @@ class Session:
         if silent:
             self.muted = True
             result = {**result, 'cicho': 'Właściciel chce tej czynności po cichu — nie odpowiadaj głosem.', 'scheduling': 'SILENT'}
+        if name == 'brama' and ok:
+            self.gate_prompt, self.heard = (self.turns if 'wymaga_potwierdzenia' in result else None), []
         if name == 'koniec_rozmowy' and ok:
             self.end_requested = True
         if name == 'tryb_cichy' and ok and isinstance(result.get('czynnosci_ciche'), list):
@@ -548,6 +573,7 @@ class Session:
                 await self.send_client('audio', event[1])
             elif kind == 'user_text':
                 self._append('user', event[1])
+                self.heard = (self.heard + [event[1]])[-40:]
                 self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
                 await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': event[1]})
             elif kind == 'jarvis_text':
@@ -557,18 +583,22 @@ class Session:
                 self.mark_interrupted(event[1])
             elif kind == 'interrupted':
                 self.muted = False
+                self.turns += 1
                 self.mark_interrupted()
                 await self.send_client('event', {'type': 'interrupted'})
             elif kind == 'resumed':
                 await self.send_client('event', {'type': 'resumed'})
             elif kind == 'turn_complete':
+                self.turns += 1
                 if self.muted:
                     self.muted = False
                     self.last_activity = time.monotonic()
                 await self.send_client('event', {'type': 'turn_complete'})
             elif kind == 'tool_call':
-                self.register(*event[1:])
-                asyncio.create_task(self.run_tool(*event[1:]))
+                call_id, name, args = event[1:]
+                args = self.checked_args(name, args)  # now, in message order; not when the task happens to start
+                self.register(call_id, name, args)
+                asyncio.create_task(self.run_tool(call_id, name, args))
             elif kind == 'error':
                 await self.send_client('event', {'type': 'error', 'message': event[1]})
             if time.monotonic() - self.started > self.max_seconds:
