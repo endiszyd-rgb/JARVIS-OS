@@ -15,7 +15,7 @@ export interface TuyaDriverConfig { endpoint: string; access_id: string; access_
 export interface TuyaLocalDriverConfig { device_id: string; local_key: string; local_key_set?: boolean; address: string; version: 'auto' | '3.1' | '3.3' | '3.4' | '3.5'; open_dp: number; open_value: boolean | number | string; close_dp: number; close_value: boolean | number | string; stop_dp: number; stop_value: boolean | number | string; status_dp: number }
 export interface HomeAssistantDriverConfig { url: string; token: string; token_set?: boolean; entity_id: string; open_service: string; close_service: string; stop_service: string }
 export interface GateConfig {
-  driver: GateDriver; name: string; require_confirmation: boolean; cooldown_seconds: number; travel_seconds: number; pulse: boolean
+  driver: GateDriver; name: string; require_confirmation: boolean; cooldown_seconds: number; travel_seconds: number; pulse: boolean; stop_verified?: boolean
   http: HttpDriverConfig | null; tuya: TuyaDriverConfig | null; tuya_local?: TuyaLocalDriverConfig | null; home_assistant: HomeAssistantDriverConfig | null
 }
 export interface GateOverview { gate: GateStatus; config: GateConfig; revision: number; events: GateEvent[]; drivers: string[] }

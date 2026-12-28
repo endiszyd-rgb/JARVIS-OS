@@ -399,6 +399,7 @@ PROVIDERS = {'gemini': GeminiLive}
 
 INTERRUPTED_REPLAY_SECONDS = 60
 INTERRUPTED_GRACE_SECONDS = 2
+TRANSCRIPT_WAIT_SECONDS = 1.5
 
 
 def action_signature(name, args):
@@ -431,8 +432,8 @@ class Session:
         self.tool_count = 0
         self.tool_log = []
         self.turns = 0             # JARVIS finished speaking or was cut in: the owner had a chance to answer
-        self.gate_prompt = None    # turn in which the confirmation question was handed to the model
-        self.heard = []            # what the owner said since that question
+        self.gate_prompt = None    # the open question about the gate: {'id', 'action', 'asked' (turn)}
+        self.heard = []            # (turn, text) the owner said since that question
         self.actions = {}  # call id → command in progress or just finished, see hold_repeat()
         self.started_at = time.time()
         self.user_spoke_at = None
@@ -455,7 +456,7 @@ class Session:
         text = text.strip()[:2000]
         if text:
             self.turns += 1
-            self.heard = [text]
+            self.heard = [(self.turns, text)]
             self._append('user', text)
             self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
             await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': text, 'final': True})
@@ -469,20 +470,29 @@ class Session:
             if recent and (call_ids is None or call_id in call_ids):
                 action['interrupted'] = True
 
-    def owner_may_have_confirmed(self):
-        """``potwierdzone`` is set by the model, so it counts only after the question could have been asked and answered:
-        a call in the same turn as the question is the model answering itself. A transcribed refusal always wins;
-        a missing transcript does not block, because Gemini sends transcripts without any ordering guarantee."""
-        if self.gate_prompt is None or self.turns == self.gate_prompt:
-            return False
-        answers = [intent.kind for text in [''.join(self.heard), *self.heard]
-                   if (intent := intents.parse(text)) and intent.kind in ('confirm', 'cancel')]
-        return not answers or answers[-1] != 'cancel'
+    def owner_answer(self):
+        """The owner's last clear answer since the question, one utterance (turn) at a time; None when there is none."""
+        turns = {}
+        for turn, text in self.heard:
+            turns[turn] = turns.get(turn, '') + text
+        answers = [said for text in turns.values() if (said := intents.answer(text)) is not None]
+        return answers[-1] if answers else None
 
-    def checked_args(self, name, args):
-        args = args if isinstance(args, dict) else {}
-        if name == 'brama' and 'potwierdzone' in args and not (args['potwierdzone'] is True and self.owner_may_have_confirmed()):
+    async def confirmed_args(self, args, prompt):
+        """``potwierdzone`` is set by the model, so it is not evidence. It reaches the gate only when a question about
+        the same action is open, that question has been spoken, and a clear "tak" from the owner was transcribed after
+        it. Silence, workshop noise and unclear speech mean no: the gate asks again instead of moving."""
+        if args.get('potwierdzone') is not True:
             return {k: v for k, v in args.items() if k != 'potwierdzone'}
+        refused = {k: v for k, v in args.items() if k != 'potwierdzone'}
+        if prompt is None or prompt['turn'] == prompt['asked'] or prompt['action'] != args.get('akcja'):
+            return refused
+        deadline = time.monotonic() + TRANSCRIPT_WAIT_SECONDS  # the transcript may arrive just after the model's call
+        while self.owner_answer() is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        if self.gate_prompt is None or self.gate_prompt['id'] != prompt['id'] or self.owner_answer() is not True:
+            return refused
+        self.gate_prompt = None  # one answer, one movement
         return args
 
     def register(self, call_id, name, args):
@@ -507,20 +517,23 @@ class Session:
                             'Nie wykonano go drugi raz; powiedz to i ponów tylko na jego wyraźną prośbę.'}
         return None
 
-    async def run_tool(self, call_id, name, args):
+    async def run_tool(self, call_id, name, args, prompt=None):
         self.tool_count += 1
         await self.send_client('event', {'type': 'tool', 'name': name, 'status': 'running'})
         handler = self.tools.get(name)
         ok = False
         action = self.actions.get(call_id)
+        args = args if isinstance(args, dict) else {}
         try:
+            if name == 'brama':
+                args = await self.confirmed_args(args, prompt)
             repeated = await asyncio.wait_for(self.hold_repeat(call_id, action['signature']), TOOL_TIMEOUT) if action else None
             if repeated is not None:
                 result, ok = repeated, True
             elif handler is None:
                 result = {'blad': 'Nieznane narzędzie'}
             else:
-                result = await asyncio.wait_for(handler(args if isinstance(args, dict) else {}), TOOL_TIMEOUT)
+                result = await asyncio.wait_for(handler(args), TOOL_TIMEOUT)
                 ok = not (isinstance(result, dict) and 'blad' in result)
         except asyncio.TimeoutError:
             result = {'blad': 'Narzędzie nie odpowiedziało w czasie'}
@@ -540,7 +553,9 @@ class Session:
             self.muted = True
             result = {**result, 'cicho': 'Właściciel chce tej czynności po cichu — nie odpowiadaj głosem.', 'scheduling': 'SILENT'}
         if name == 'brama' and ok:
-            self.gate_prompt, self.heard = (self.turns if 'wymaga_potwierdzenia' in result else None), []
+            asked = 'wymaga_potwierdzenia' in result
+            self.gate_prompt = {'id': call_id, 'action': args.get('akcja'), 'asked': self.turns} if asked else None
+            self.heard = []
         if name == 'koniec_rozmowy' and ok:
             self.end_requested = True
         if name == 'tryb_cichy' and ok and isinstance(result.get('czynnosci_ciche'), list):
@@ -573,7 +588,7 @@ class Session:
                 await self.send_client('audio', event[1])
             elif kind == 'user_text':
                 self._append('user', event[1])
-                self.heard = (self.heard + [event[1]])[-40:]
+                self.heard = (self.heard + [(self.turns, event[1])])[-200:]
                 self.user_spoke_at, self.waiting_first_audio = time.monotonic(), True
                 await self.send_client('event', {'type': 'transcript', 'role': 'user', 'text': event[1]})
             elif kind == 'jarvis_text':
@@ -596,9 +611,10 @@ class Session:
                 await self.send_client('event', {'type': 'turn_complete'})
             elif kind == 'tool_call':
                 call_id, name, args = event[1:]
-                args = self.checked_args(name, args)  # now, in message order; not when the task happens to start
+                # the question is taken now, in message order, not when the task happens to start
+                prompt = dict(self.gate_prompt, turn=self.turns) if name == 'brama' and self.gate_prompt else None
                 self.register(call_id, name, args)
-                asyncio.create_task(self.run_tool(call_id, name, args))
+                asyncio.create_task(self.run_tool(call_id, name, args, prompt))
             elif kind == 'error':
                 await self.send_client('event', {'type': 'error', 'message': event[1]})
             if time.monotonic() - self.started > self.max_seconds:

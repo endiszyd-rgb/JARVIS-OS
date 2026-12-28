@@ -1561,7 +1561,7 @@ def create_app(db_path=None, api_key=None):
                 if exc.status_code==429: return {'blad':'Brama dostała polecenie przed chwilą, odczekaj kilka sekund'}
                 return {'blad':'Sterownik bramy: '+str(exc.detail)[:200]}
             if result.get('status')=='confirmation_required':
-                return {'wymaga_potwierdzenia':result['prompt'],'uwaga':'Zapytaj właściciela; po „tak” wywołaj ponownie z potwierdzone=true w ciągu 10 sekund.'}
+                return {'wymaga_potwierdzenia':result['prompt'],'uwaga':'Zapytaj właściciela i poczekaj na wyraźne „tak”; dopiero wtedy wywołaj tę samą akcję z potwierdzone=true, w ciągu 10 sekund. Bez usłyszanego „tak” brama nie ruszy.'}
             gate_state=result.get('gate',result)
             return {'wykonano':result.get('action',action),'stan':gate_state.get('state_label'),'symulator':config.driver=='simulator',
                     'wyslano_do_sterownika':bool(result.get('external_request_sent'))}

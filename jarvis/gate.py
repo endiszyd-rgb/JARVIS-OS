@@ -139,6 +139,7 @@ class GateConfig(Strict):
     cooldown_seconds: int = Field(default=3, ge=0, le=120)
     travel_seconds: int = Field(default=15, ge=1, le=300, description='Time after which an opening/closing gate is assumed to have finished')
     pulse: bool = Field(default=False, description='Single-impulse gate: open and close send the same command')
+    stop_verified: bool = Field(default=False, description='The owner checked on the gate that "stop" is a separate signal which never starts it')
     http: HttpDriver | None = None
     tuya: TuyaDriver | None = None
     tuya_local: TuyaLocalDriver | None = None
@@ -575,7 +576,8 @@ class Controller:
                     raise HTTPException(502, 'Gate controller is unreachable') from None
                 self.state['state'] = result['state']
             return self.describe(config, result)
-        # A separate stop signal can only make the gate safer: no question, no waiting after the previous command.
+        # A verified separate stop can only make the gate safer: no question, no cooldown. It still waits for a command
+        # being sent right now (self.lock, up to the driver's timeout), or it could overtake it and the gate would move on.
         urgent = action == 'stop' and separate_stop(config)
         if urgent:
             self.pending.clear()  # an earlier "Uruchomić bramę?" must not be answered after a stop
@@ -624,11 +626,14 @@ class Controller:
 
 
 def separate_stop(config: GateConfig):
-    """True when "stop" is its own signal. A stop wired to the same button as open/close would start a standing gate,
-    so it keeps the normal confirmation and cooldown."""
+    """True when "stop" may skip the question and the cooldown. Different addresses or names do not prove a separate wire,
+    so the owner must have checked it on the gate (``stop_verified``); an obviously shared signal is refused even then,
+    because it would start a standing gate."""
     driver = config.selected()
     if config.driver == 'simulator':
         return True
+    if not config.stop_verified:
+        return False
     if config.driver == 'http':
         return bool(driver.stop_url) and driver.stop_url not in (driver.open_url, driver.close_url)
     if config.driver == 'home_assistant':

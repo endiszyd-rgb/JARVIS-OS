@@ -1,11 +1,11 @@
 ## Niewydane — brama: potwierdzenie i „stop”, część CL-301 (2026-12-28)
 
-- **Model nie potwierdzi ruchu bramy sam.** `potwierdzone=true` liczy się dopiero w nowej turze, czyli gdy właściciel mógł usłyszeć pytanie i odpowiedzieć. Usłyszana odmowa („nie”, „stop”, „nie trzeba”) zawsze wygrywa. Brak transkrypcji nie blokuje, bo Gemini nie gwarantuje jej kolejności.
-- **„Stop” z osobnym sygnałem działa od razu**: bez pytania, bez przerwy po poprzednim poleceniu, i unieważnia czekające pytanie o ruch. Gdy „stop” jest na tym samym przycisku co otwieranie, zostają potwierdzenie i przerwa, bo impuls mógłby ruszyć stojącą bramę.
+- **Model nie potwierdzi ruchu bramy sam.** Samo `potwierdzone=true` nie jest dowodem. Ruch wymaga otwartego pytania o tę samą akcję, zadanego w poprzedniej turze, i wyraźnego „tak” właściciela w transkrypcji. Cisza, hałas, niejasna mowa i „nie” w tym samym zdaniu oznaczają brak zgody; JARVIS pyta wtedy ponownie. Jedno „tak” to jeden ruch.
+- **„Stop” bez pytania i bez przerwy** działa tylko po zaznaczeniu w *Ustawienia → Brama* „Stop ma osobny sygnał, sprawdzony na bramie”. Różne adresy lub nazwy tego nie dowodzą. Domyślnie wyłączone. „Stop” na przycisku ruchu nigdy nie jest tak traktowany.
 
-Wykonane kontrole: `pytest -q` **1194 PASS / 78 skip** (nowe `tests/test_gate_confirmation.py`, 26). Panel bez zmian.
+Wykonane kontrole: `pytest -q` **1203 PASS / 78 skip** (nowe `tests/test_gate_confirmation.py`, 35), vitest, typecheck i build PASS.
 
-Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. To ochrona przed samowolą modelu, nie rozpoznanie głosu właściciela. Brama jednoprzyciskowa bez sygnału „stop” nadal odpowiada, że go nie skonfigurowano.
+Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcji Gemini (do 1,5 s oczekiwania), więc w hałasie JARVIS może zapytać drugi raz. To nie jest rozpoznanie głosu właściciela. „Stop” czeka na polecenie właśnie wysyłane do sterownika (do limitu czasu sterownika, kilkanaście sekund). Do awaryjnego zatrzymania służy pilot lub przycisk. Brama jednoprzyciskowa bez sygnału „stop” nadal odpowiada, że go nie skonfigurowano.
 
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
