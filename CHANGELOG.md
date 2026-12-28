@@ -7,6 +7,8 @@
 
 Wykonane kontrole: `pytest -q` **1198 PASS / 78 skip** (nowe `tests/test_push.py`; szyfrowanie zgodne z przykładem z RFC 8291), vitest **215 PASS**, typecheck i build PASS. Chrome 390 px: ekran bez błędów, `push-worker.js` się rejestruje.
 
+Po próbie połączenia gałęzi: `push` ma w `main.py` osobny import, żeby gałąź łączyła się w kodzie bez konfliktu z CL-102 (bez zmiany działania).
+
 Ograniczenia: **NOT_RUN na prawdziwym telefonie i z prawdziwą siecią powiadomień.** Potrzebny adres https (np. Tailscale), a na iPhonie ikona JARVIS-a na ekranie początkowym. Gdy warsztat nie ma internetu albo Raspberry nie działa, alarm nie wyjdzie. Bezpieczeństwo palnika od powiadomień nie zależy.
 
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
