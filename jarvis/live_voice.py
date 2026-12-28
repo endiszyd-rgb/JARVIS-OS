@@ -472,7 +472,7 @@ class Session:
         """Called before the command's task starts: an interruption may be the very next message."""
         signature = action_signature(name, args)
         if signature or name in DEVICES and isinstance(args, dict) and args.get('akcja') == 'stop':
-            self.actions[call_id] = {'name': name, 'signature': signature, 'replaces': self.replaced_by(name, signature), 'replayed': False, 'interrupted': False,
+            self.actions[call_id] = {'name': name, 'signature': signature, 'replaces': self.replaced_by(name, signature), 'replayed': False, 'used': False, 'interrupted': False,
                                      'ended': None, 'result': None, 'done': asyncio.Event()}
 
     def replaced_by(self, name, signature):
@@ -490,14 +490,14 @@ class Session:
         for earlier_id, action in list(self.actions.items()):
             if earlier_id == call_id:
                 break
-            if action['interrupted'] and action['signature'] == signature:
+            if action['interrupted'] and not action['used'] and action['signature'] == signature:
                 await action['done'].wait()
                 # only commands given before this one: each waits for earlier ones, so two repeats never wait for each other
                 before = list(self.actions)[:list(self.actions).index(call_id)] if call_id in self.actions else []
                 later = [self.actions[other_id] for other_id in before if earlier_id in self.actions[other_id]['replaces']]
                 for other in later:
                     await other['done'].wait()
-                self.actions.pop(earlier_id, None)
+                action['used'] = True  # its result is given once; it stays as evidence that it was carried out
                 if action['result'] is not None and not any(other['result'] is not None and not other['replayed'] for other in later):
                     if call_id in self.actions:
                         self.actions[call_id]['replayed'] = True  # answered from memory, nothing was carried out
