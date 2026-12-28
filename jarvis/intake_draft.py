@@ -7,7 +7,6 @@ content, so a confirmation given for one version cannot be used after a correcti
 Each conversation works on its own draft. When a conversation ends early the draft is parked and may be taken over,
 once and only on request, by a later conversation. Customer data stays in memory: nothing is written to disk or logs.
 """
-import copy
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -22,9 +21,16 @@ TTL_SECONDS = 2 * 3600
 MAX_PARKED = 5
 
 
+def _string(value):
+    """Lists, objects, numbers and booleans from the model are mistakes, not text to be printed into the order."""
+    if not isinstance(value, str):
+        raise ValueError('oczekiwano tekstu')
+    return value
+
+
 def _text(limit):
     def check(value):
-        text = ' '.join(str(value).split())
+        text = ' '.join(_string(value).split())
         if not text:
             raise ValueError('pusta wartość')
         if len(text) > limit:
@@ -34,7 +40,7 @@ def _text(limit):
 
 
 def _plate(value):
-    text = re.sub(r'[\s.-]', '', str(value)).upper()
+    text = re.sub(r'[\s.-]', '', _string(value)).upper()
     if not re.fullmatch(r'[A-Z0-9]{3,10}', text) or not re.search(r'\d', text):
         raise ValueError('to nie wygląda na numer rejestracyjny, powtórz znak po znaku')
     return text
@@ -42,14 +48,14 @@ def _plate(value):
 
 def _vin(value):
     # the same rule as AutoLogika (electron/record-editing.cjs): 17 characters without I, O and Q
-    text = re.sub(r'\s', '', str(value)).upper()
+    text = re.sub(r'\s', '', _string(value)).upper()
     if not re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}', text):
         raise ValueError(f'VIN musi mieć 17 znaków bez I, O i Q (jest {len(text)})')
     return text
 
 
 def _phone(value):
-    text = re.sub(r'[\s().-]', '', str(value))
+    text = re.sub(r'[\s().-]', '', _string(value))
     if not re.fullmatch(r'\+?\d{9,15}', text):
         raise ValueError('numer telefonu musi mieć co najmniej 9 cyfr')
     return text
@@ -70,7 +76,7 @@ def _mileage(value):
 
 def _appointment(value, now):
     """Local Warsaw time 'RRRR-MM-DD GG:MM'; a day without an hour is not a booking."""
-    match = re.fullmatch(r'(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::00)?', str(value).strip())
+    match = re.fullmatch(r'(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::00)?', _string(value).strip())
     if not match:
         raise ValueError('podaj dzień i godzinę')
     try:
@@ -100,14 +106,18 @@ class Draft:
         self.fields = {}
         self.revision = 0
         self.touched = time.monotonic()
-        self.moved = False  # another conversation took it over; this copy is dead
+        self.moved = False  # parked: this object is dead, only the parked copy lives on
+        self.lock = threading.Lock()  # an update finishes before parking or is refused, never lands in the parked copy
 
     def update(self, changes, now=None):
         """Apply every valid field; report each refused one. A refused correction removes the old value, because the
         owner has just said it is wrong. ``None`` clears a field."""
-        if self.moved:
-            raise ValueError('ten szkic przejęła inna rozmowa')
-        now = now or datetime.now(WARSAW)
+        with self.lock:
+            if self.moved:
+                raise ValueError('ten szkic jest już odłożony')
+            return self._update(changes, now or datetime.now(WARSAW))
+
+    def _update(self, changes, now):
         accepted, refused = {}, {}
         before = dict(self.fields)
         for name, value in (changes if isinstance(changes, dict) else {}).items():
@@ -138,7 +148,7 @@ class Draft:
     def digest(self):
         """Fingerprint of this exact content; refuses an incomplete draft so it can never be confirmed."""
         if self.moved:
-            raise ValueError('ten szkic przejęła inna rozmowa')
+            raise ValueError('ten szkic jest już odłożony')
         if self.missing():
             raise ValueError('szkic niekompletny')
         body = json.dumps({'id': self.id, 'revision': self.revision, 'fields': self.fields}, sort_keys=True, ensure_ascii=False)
@@ -152,22 +162,43 @@ class Parking:
         self.clock = clock
         self.lock = threading.Lock()
         self.drafts = {}
+        self.timer = None
 
     def _fresh(self, owner):
         now = self.clock()
-        kept = [(at, draft) for at, draft in self.drafts.get(owner, []) if now - at <= TTL_SECONDS]
-        if kept:
-            self.drafts[owner] = kept
-        else:
-            self.drafts.pop(owner, None)
-        return kept
+        for name in list(self.drafts):
+            self.drafts[name] = [row for row in self.drafts[name] if now - row[0] <= TTL_SECONDS]
+            if not self.drafts[name]:
+                del self.drafts[name]
+        return self.drafts.get(owner, [])
+
+    def purge(self):
+        """Drop expired customer data of every account; also runs by itself, so it does not wait for the next call."""
+        with self.lock:
+            self._fresh(None)
+            self._schedule()
+
+    def _schedule(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        if self.drafts:
+            oldest = min(row[0] for rows in self.drafts.values() for row in rows)
+            self.timer = threading.Timer(max(1, oldest + TTL_SECONDS - self.clock() + 1), self.purge)
+            self.timer.daemon = True
+            self.timer.start()
 
     def park(self, owner, draft):
-        with self.lock:
+        """End the conversation's hold on the draft: a copy is kept, the caller's object can no longer change it."""
+        with self.lock, draft.lock:
             if not draft.fields or draft.moved:
                 return False
+            kept = Draft()
+            kept.id, kept.fields, kept.revision, kept.touched = draft.id, dict(draft.fields), draft.revision, draft.touched
+            draft.moved = True
             others = [row for row in self._fresh(owner) if row[1].id != draft.id]
-            self.drafts[owner] = (others + [(self.clock(), draft)])[-MAX_PARKED:]
+            self.drafts[owner] = (others + [(self.clock(), kept)])[-MAX_PARKED:]
+            self._schedule()
         return True
 
     def waiting(self, owner):
@@ -183,8 +214,6 @@ class Parking:
             if found is None:
                 return None
             self.drafts[owner] = [row for row in rows if row is not found]
-            # the new conversation gets its own copy; whoever still holds the old object can neither change nor park it
-            taken = copy.copy(found[1])
-            taken.fields = dict(found[1].fields)
-            found[1].moved = True
-            return taken
+            self._fresh(owner)
+            self._schedule()
+            return found[1]

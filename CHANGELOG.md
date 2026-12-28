@@ -4,9 +4,9 @@
 - Każda poprawka zmienia odcisk szkicu, więc potwierdzenie starszej wersji nie zadziała. Niedokończony szkic przejmuje dokładnie jedna późniejsza rozmowa tego samego konta, przez 2 godziny; poprzednia nie może go już zmienić ani odłożyć drugi raz. Godzina, która przy zmianie czasu wypada dwa razy, jest odrzucana.
 - **Narzędzie nie jest jeszcze dostępne w rozmowie.** Zapis wymaga kontraktu Bridge 2.0 (GPT-103) i potwierdzeń (CL-106).
 
-Wykonane kontrole: `pytest -q` **1199 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 31). Panel bez zmian, nie testowany ponownie.
+Wykonane kontrole: `pytest -q` **1208 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 40). Panel bez zmian, nie testowany ponownie.
 
-Ograniczenia: szkice są tylko w pamięci i znikają po restarcie. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
+Ograniczenia: szkice są tylko w pamięci, znikają po restarcie i same po 2 godzinach. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
 
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 

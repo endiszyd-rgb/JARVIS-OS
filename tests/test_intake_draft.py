@@ -54,7 +54,7 @@ def test_digest_changes_with_every_correction_even_back_to_the_same_text():
 @pytest.mark.parametrize('field,value', [
     ('rejestracja', 'ABC'), ('rejestracja', 'PO1234567890'), ('vin', 'WVWZZZ1KZBW00000'), ('vin', 'WVWZZZ1KZBWO00001'),
     ('telefon', '12345'), ('telefon', 'pięćset'), ('przebieg', -1), ('przebieg', 1.5), ('przebieg', True), ('przebieg', 'dużo'),
-    ('przebieg', float('nan')), ('przebieg', float('inf')), ('przebieg', []), ('klient', '  '), ('usterka', 'x' * 2001), ('cena', 100),
+    ('przebieg', float('nan')), ('przebieg', float('inf')), ('przebieg', []), ('klient', '  '), ('klient', ['Jan']), ('klient', {'a': 1}), ('usterka', True), ('marka', 5), ('rejestracja', 1234), ('telefon', 500600700), ('usterka', 'x' * 2001), ('cena', 100),
     ('termin_diagnostyki', '2026-12-29'), ('termin_diagnostyki', '2026-12-28 08:59'), ('termin_diagnostyki', '2026-02-30 10:00'),
     ('termin_diagnostyki', '2027-03-28 02:30'), ('termin_diagnostyki', '2027-10-31 02:30'), ('termin_diagnostyki', '2028-12-29 10:00')])
 def test_wrong_values_are_refused_with_a_reason(field, value):
@@ -109,6 +109,44 @@ def test_the_previous_conversation_cannot_bring_a_handed_over_draft_back():
             action()
     new.update({'marka': 'Skoda'}, NOW)
     assert old.fields['marka'] == 'Jeep' and new.digest()
+
+
+def test_a_late_update_cannot_change_a_parked_draft():
+    parking, old = Parking(), Draft()
+    old.update(FULL, NOW)
+    parking.park('owner', old)
+    with pytest.raises(ValueError):
+        old.update({'marka': 'Fiat'}, NOW)
+    old.fields['marka'] = 'Fiat'  # even reaching into the old object changes nothing
+    assert parking.take('owner', old.id).fields['marka'] == 'Jeep'
+
+
+def test_update_racing_with_parking_is_either_kept_or_refused():
+    for _ in range(50):
+        parking, draft = Parking(), Draft()
+        draft.update({'marka': 'Jeep'}, NOW)
+
+        def correct():
+            try:
+                draft.update({'marka': 'Fiat'}, NOW)
+                return 'Fiat'
+            except ValueError:
+                return 'Jeep'
+
+        with ThreadPoolExecutor(2) as pool:
+            corrected, _ = pool.submit(correct), pool.submit(parking.park, 'owner', draft).result()
+            said = corrected.result()
+        assert parking.take('owner', draft.id).fields['marka'] == said
+
+
+def test_expired_customer_data_disappears_without_another_call(monkeypatch):
+    monkeypatch.setattr(intake_draft, 'TTL_SECONDS', -0.9)  # the timer fires after at least one second
+    parking, draft = Parking(), Draft()
+    draft.update({'klient': 'Jan Testowy'}, NOW)
+    parking.park('owner', draft)
+    assert parking.drafts and parking.timer.daemon
+    parking.timer.join(5)
+    assert parking.drafts == {} and parking.timer is None
 
 
 def test_only_the_newest_drafts_are_kept():
