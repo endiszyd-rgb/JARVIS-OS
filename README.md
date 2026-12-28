@@ -1,12 +1,12 @@
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
-- Zapisany jest tylko numer, auto i rejestracja, na 4 godziny. Stan zlecenia jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta i nie przechodzi na AutoLogikę pod innym adresem. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
+- Każda rozmowa ma własne wskazanie, więc dwa urządzenia sobie nie przeszkadzają. Nowa rozmowa zaczyna od ostatniego zlecenia i oznacza je jako „z poprzedniej rozmowy”. Zapisany jest tylko numer, auto i rejestracja, na 4 godziny; stan jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta, po zmianie połączenia z AutoLogiką (także w trakcie odpowiedzi) i gdy nowe auto nie zostało jednoznacznie znalezione. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
 - **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
 
-Wykonane kontrole: `pytest -q` **1142 PASS / 78 skip** (nowe `tests/test_active_order.py`, 6), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1146 PASS / 78 skip** (nowe `tests/test_active_order.py`, 11), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
 
-Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wskazanie jest jedno na cały warsztat, wspólne dla urządzeń właściciela. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
+Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
 
 ## 0.25.0 — Ogrzewanie: palnik warsztatu w JARVIS-ie (2026-12-01)
 

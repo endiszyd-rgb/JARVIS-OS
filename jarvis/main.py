@@ -412,9 +412,14 @@ def create_app(db_path=None, api_key=None):
         return await live_adapter().read(order_id)
 
     # ---- AutoLogika live connection (settings in JARVIS) and today's brief ----
+    def live_connection():
+        """(adapter, source) from one read of the settings: an order number is valid only within its source."""
+        with db() as c: stored,revision=autologika_live.load_connection(c)
+        adapter=autologika_live.live_adapter(stored,transport=getattr(app.state,'autologika_transport',None))
+        return adapter,f'{adapter.url}#{revision}'
+
     def live_adapter():
-        with db() as c: stored,_=autologika_live.load_connection(c)
-        return autologika_live.live_adapter(stored,transport=getattr(app.state,'autologika_transport',None))
+        return live_connection()[0]
 
     def live_configured():
         with db() as c: stored,_=autologika_live.load_connection(c)
@@ -1291,8 +1296,8 @@ def create_app(db_path=None, api_key=None):
         for stale in [k for k,v in phone_threads.items() if now-v['last']>THREAD_SECONDS]: phone_threads.pop(stale,None)
         thread=phone_threads.get(key)
         if thread is None:
-            thread=phone_threads[key]={'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False}
-        tools=live_tools('phone:'+principal.id)
+            thread=phone_threads[key]={'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False,'order':active_order.Pointer()}
+        tools=live_tools('phone:'+principal.id,thread['order'])
         memory=await run_in_threadpool(live_memory_context,config)
         system=live_voice.system_instruction(config,{},memory=memory,rules=rules)+'\n\n'+text_agent.PHONE_STYLE
         async def run_tool(name,args):
@@ -1511,7 +1516,12 @@ def create_app(db_path=None, api_key=None):
     app.state.live_provider_factory=lambda config: live_voice.PROVIDERS[config.provider]()
     LIVE_ACTIONS={'stan':'status','uruchom':'toggle','otworz':'open','zamknij':'close','stop':'stop'}
 
-    def live_tools(key):
+    def live_tools(key,order_pointer=None):
+        pointer=order_pointer or active_order.Pointer()   # one per conversation; the phone keeps it with its thread
+        def current_order(source):
+            with db() as c: return pointer.current(c,source)
+        def remember_order(order,source):
+            with db() as c: return pointer.remember(c,order,source,live_connection()[1])
         async def brama(args):
             action=LIVE_ACTIONS.get(str(args.get('akcja','')))
             if action is None: return {'blad':'Nieznana akcja bramy'}
@@ -1579,7 +1589,10 @@ def create_app(db_path=None, api_key=None):
             words=live_memory.terms(phrase)
             if not words: return {'blad':'Podaj numer rejestracyjny, markę, model albo klienta'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'}
-            try: orders=(await live_adapter().read())['data']
+            pointer.forget()   # a new car was named: "to auto" must not fall back to the previous one
+            try:
+                adapter,source=live_connection()
+                orders=(await adapter.read())['data']
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             plate_query=re.sub(r'[^a-z0-9]','',live_memory.fold(phrase))
             found=[]
@@ -1592,7 +1605,7 @@ def create_app(db_path=None, api_key=None):
             found.sort(key=lambda item:-item[0])
             best=found[0][0] if found else 0
             hits=[autologika_live._summary(row) for score,row in found if score==best][:6]
-            if len(hits)==1: await run_in_threadpool(remember_order,hits[0])
+            if len(hits)==1: await run_in_threadpool(remember_order,hits[0],source)
             if not hits: return {'nie_znaleziono':phrase,'uwaga':'Lista obejmuje tylko otwarte zlecenia (bez wydanych), maks. 100.'}
             return {'zlecenia':[{k:v for k,v in {'id':h['id'],'auto':' '.join(str(h.get(x)) for x in ('make','model') if h.get(x)),
                                  'rejestracja':h.get('plate'),'klient':h.get('customer'),'opis':h.get('title'),'status':h['status_label'],
@@ -1603,42 +1616,54 @@ def create_app(db_path=None, api_key=None):
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             if ident is not None and (type(ident) is not int or ident<=0): return {'blad':'Podaj numer zlecenia'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
-            if ident is None:
-                current=await run_in_threadpool(current_order)
-                if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
-                ident=current['id']
-            try: data=(await live_adapter().read(ident))['data']
+            inherited=False
+            try:
+                adapter,source=live_connection()
+                if ident is None:
+                    current,inherited=await run_in_threadpool(current_order,source)
+                    if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
+                    ident=current['id']
+                data=(await adapter.read(ident))['data']
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             def short(value):
                 if isinstance(value,dict): return {k:short(v) for k,v in list(value.items())[:20] if v not in (None,'',[],{})}
                 if isinstance(value,list): return [short(v) for v in value[:10]]
                 return value[:300] if isinstance(value,str) else value
-            await run_in_threadpool(remember_order,data['order'])
+            await run_in_threadpool(remember_order,data['order'],source)
             order=autologika_live._summary(data['order'])
-            return {'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
+            return {**({'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'} if inherited else {}),
+                    'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
                     'czesci':[{k:p.get(k) for k in ('name','part_no','qty','status','supplier','expected_at') if p.get(k) not in (None,'')} for p in data['parts'][:15]],
                     'platnosci':[short({k:v for k,v in p.items() if k!='order_id'}) for p in data['payments'][:10]]}
         async def aktualne_zlecenie(args):
             action=args.get('akcja')
-            if action=='wyczysc':
-                def forget():
-                    with db() as c: return active_order.clear(c)
-                return {'wyczyszczono':await run_in_threadpool(forget)}
-            if action not in ('pokaz','ustaw'): return {'blad':'Nieznana akcja'}
+            if action not in ('pokaz','ustaw','wyczysc'): return {'blad':'Nieznana akcja'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
             ident=args.get('id')
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
-            if action=='pokaz':
-                current=await run_in_threadpool(current_order)
-                if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
-                ident=current['id']
-            elif type(ident) is not int or ident<=0: return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
-            try: order=(await live_adapter().read(ident))['data']['order']
+            inherited=False
+            try:
+                adapter,source=live_connection()
+                if action!='ustaw':
+                    current,inherited=await run_in_threadpool(current_order,source)
+                    if action=='wyczysc':
+                        def forget():
+                            with db() as c: active_order.clear(c,current['id'])
+                        pointer.forget()
+                        if current: await run_in_threadpool(forget)
+                        return {'wyczyszczono':current is not None}
+                    if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
+                    ident=current['id']
+                elif type(ident) is not int or ident<=0: return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
+                order=(await adapter.read(ident))['data']['order']
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
-            saved=await run_in_threadpool(remember_order,order)
+            saved=await run_in_threadpool(remember_order,order,source)
             info=autologika_live._summary(order)
-            if saved is None: return {'zlecenie_zamkniete':active_order.label(order),'status':info['status_label']}
-            return {'aktualne':{'id':order['id'],'auto':saved['label'],'opis':info['title'],'status':info['status_label']}}
+            if saved is None and (order.get('status')=='WYDANE' or order.get('archived_at')):
+                return {'zlecenie_zamkniete':active_order.label(order),'status':info['status_label']}
+            if saved is None: return {'blad':'Połączenie z AutoLogiką zmieniło się w trakcie — zapytaj ponownie'}
+            return {**({'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'} if inherited else {}),
+                    'aktualne':{'id':order['id'],'auto':saved['label'],'opis':info['title'],'status':info['status_label']}}
         async def dodaj_zadanie(args):
             def add():
                 with db() as c:
@@ -1749,27 +1774,13 @@ def create_app(db_path=None, api_key=None):
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
                 'ogrzewanie':ogrzewanie}
 
-    def order_source():
-        # an order number means something only in the AutoLogika it came from
-        with db() as c: stored,_=autologika_live.load_connection(c)
-        return stored.url if stored.enabled else os.getenv('AUTOLOGIKA_URL','')
-
-    def current_order():
-        source=order_source()
-        with db() as c: return active_order.load(c,source)
-
-    def remember_order(order):
-        # A released order is history: talking about it is fine, but "to auto" must not keep pointing at it.
-        source=order_source()
-        with db() as c:
-            if order.get('status')=='WYDANE' or order.get('archived_at'):
-                current=active_order.load(c,source)
-                if current and current['id']==order['id']: active_order.clear(c)
-                return None
-            return active_order.save(c,order,source)
-
     def live_memory_context(config):
-        current=current_order() if live_configured() else None
+        current=None
+        if live_configured():
+            try:
+                source=live_connection()[1]
+                with db() as c: current=active_order.load(c,source)
+            except HTTPException: pass
         with db() as c:
             notes=[r[0] for r in c.execute('SELECT text FROM memory ORDER BY created DESC LIMIT 15')]
             calls=live_memory.context_lines(c,config.context_calls) if config.remember_calls else []
