@@ -116,12 +116,12 @@ def test_connection_changed_while_autologika_answers(client):  # noqa: F811
     connect_autologika(client)
 
     async def slow(request):
-        if request.url.port == 8787 and request.url.path == '/api/order/2':
+        if request.url.port == 8787 and request.url.path == '/api/order/1':  # not read by the greeting
             await asyncio.to_thread(change_address, client)
         return autologika_handler(request)
 
     client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
-    provider, _ = talk(client, [('ustaw fabię', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 2}),
+    provider, _ = talk(client, [('ustaw Tourana', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}),
                                 ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
     changed, empty = results(provider)
     assert 'zmieniło się w trakcie' in changed['blad'] and empty == {'brak': 'Nie ma aktualnego zlecenia'}

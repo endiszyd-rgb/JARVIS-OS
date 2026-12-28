@@ -4,7 +4,7 @@
 - Każda rozmowa ma własne wskazanie, więc dwa urządzenia sobie nie przeszkadzają. Nowa rozmowa zaczyna od ostatniego zlecenia i oznacza je jako „z poprzedniej rozmowy”. Zapisany jest tylko numer, auto i rejestracja, na 4 godziny; stan jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta, po zmianie połączenia z AutoLogiką (także w trakcie odpowiedzi) i gdy nowe auto nie zostało jednoznacznie znalezione. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
 - **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
 
-Wykonane kontrole: `pytest -q` **1146 PASS / 78 skip** (nowe `tests/test_active_order.py`, 11), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1147 PASS / 78 skip** (nowe `tests/test_active_order.py`, 11), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
 
