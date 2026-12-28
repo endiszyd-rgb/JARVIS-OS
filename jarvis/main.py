@@ -2123,10 +2123,15 @@ def create_app(db_path=None, api_key=None):
 
     @api.delete('/push/devices/{ident}',dependencies=[Depends(auth)])
     def push_remove(ident:uuid.UUID):
-        with db() as c:
-            c.execute('BEGIN IMMEDIATE')
-            if not push.remove(c,str(ident)): raise HTTPException(404,'Nie ma takiego urządzenia')
-            audit(c,'push.device_removed',{'id':str(ident)})
+        notifier.removed.add(str(ident))   # first: an alarm being sent right now must not start another attempt
+        try:
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE')
+                if not push.remove(c,str(ident)): raise HTTPException(404,'Nie ma takiego urządzenia')
+                audit(c,'push.device_removed',{'id':str(ident)})
+        except Exception:
+            notifier.removed.discard(str(ident))   # still on the list, so it still gets alarms
+            raise
         return {'removed':str(ident)}
 
     @api.post('/push/devices/{ident}/test',dependencies=[Depends(auth)])

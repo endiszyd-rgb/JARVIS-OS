@@ -7,6 +7,7 @@ live in device_config. A push is a convenience: burner safety never depends on i
 import asyncio
 import base64
 import json
+import logging
 import os
 import time
 from urllib.parse import urlsplit
@@ -29,6 +30,22 @@ CONTACT = 'https://github.com/endiszyd-rgb/JARVIS-OS'
 # Only the browsers' push networks: the address comes from a client, so it must not become a request to anything else.
 HOSTS = ('fcm.googleapis.com', 'updates.push.services.mozilla.com')
 HOST_SUFFIXES = ('.push.apple.com', '.notify.windows.com', '.push.services.mozilla.com')
+
+
+
+class _HideAddress(logging.Filter):
+    """httpx logs every request address at INFO. A device's address lets anyone write to it, so only the network stays."""
+    def filter(self, record):
+        if isinstance(record.args, tuple):
+            record.args = tuple(f'https://{a.host}/…' if isinstance(a, httpx.URL) and _push_host(a.host) else a for a in record.args)
+        return True
+
+
+def _push_host(host):
+    return host in HOSTS or host.endswith(HOST_SUFFIXES)
+
+
+logging.getLogger('httpx').addFilter(_HideAddress())
 
 
 def b64(data):
@@ -93,7 +110,7 @@ def check_endpoint(value):
         raise ValueError('nieprawidłowy adres powiadomień') from None
     host = (url.hostname or '').lower()
     if (url.scheme != 'https' or url.username or url.password or url.fragment or port not in (None, 443) or len(url.path) < 2
-            or not (host in HOSTS or host.endswith(HOST_SUFFIXES))):
+            or not _push_host(host)):
         raise ValueError('nieobsługiwana sieć powiadomień')
     return value
 
@@ -191,6 +208,7 @@ class Notifier:
     def __init__(self, c_factory, audit, transport=None, sleep=asyncio.sleep):
         self.db, self.audit, self.transport, self.sleep = c_factory, audit, transport, sleep
         self.jobs = set()
+        self.removed = set()  # ids the owner is removing or has removed; an id is never used again
 
     def _write(self, action):
         with self.db() as c:
@@ -212,7 +230,8 @@ class Notifier:
                 if delay:
                     await self.sleep(delay)
                 device = await asyncio.to_thread(self._registered, ident)
-                if device is None:
+                # The second check has no await before the request: once removal was answered, no new attempt starts.
+                if device is None or ident in self.removed:
                     return error if error == 'gone' else None
                 error = await deliver(device, private_key, payload, client)
                 revision = device['revision']

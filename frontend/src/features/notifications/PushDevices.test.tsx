@@ -22,10 +22,12 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'serviceWorker'); Reflect.deleteProperty(navigator, 'userAgent') })
 
-function browser(permission: string, existing: unknown = null) {
+function browser(permission: string, existing: unknown = null, outcome = 'activated') {
   const made = { endpoint: 'https://web.push.apple.com/x', toJSON: () => ({ keys: { p256dh: 'P', auth: 'A' } }), unsubscribe: vi.fn(async () => true) }
   const pushManager = { getSubscription: vi.fn(async () => existing), subscribe: vi.fn(async () => made) }
-  const worker = { register: vi.fn(async () => ({})), ready: Promise.resolve({ pushManager }), getRegistration: vi.fn(async () => ({ pushManager })) }
+  // on "/control" without the slash `ready` never settles, so nothing here may wait for it
+  const installing = Object.assign(new EventTarget(), { state: 'installing' })
+  const worker = { register: vi.fn(async () => { setTimeout(() => { installing.state = outcome; installing.dispatchEvent(new Event('statechange')) }); return { installing, pushManager } }), ready: new Promise(() => {}), getRegistration: vi.fn(async () => ({ pushManager })) }
   Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true })
   vi.stubGlobal('PushManager', class {}); vi.stubGlobal('Notification', { requestPermission: vi.fn(async () => permission) })
   return { pushManager, worker }
@@ -84,4 +86,14 @@ it('reports an ended session', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({}, 401)))
   const ended = show()
   await waitFor(() => expect(ended).toHaveBeenCalledTimes(1))
+})
+
+it('says so when the browser gives up starting the worker', async () => {
+  const { pushManager } = browser('granted', null, 'redundant')
+  show()
+  const enable = screen.getByRole('button', { name: 'Włącz na tym urządzeniu' })
+  await waitFor(() => expect(enable).toBeEnabled())
+  await userEvent.setup().click(enable)
+  expect(await screen.findByRole('alert')).toHaveTextContent('nie uruchomiła powiadomień')
+  expect(pushManager.subscribe).not.toHaveBeenCalled()
 })

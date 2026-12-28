@@ -162,6 +162,36 @@ def test_removing_a_device_stops_the_remaining_attempts(client, app):
     assert deliver(app) == {'sent': 0, 'failed': 0} and len(app.state.requests) == 1
 
 
+def test_no_attempt_starts_after_the_removal_was_answered(client, app, monkeypatch):
+    ident = add(client, Phone()).json()['id']
+    notifier, read = app.state.notifier, app.state.notifier._registered
+
+    def removed_just_after_reading(wanted):
+        device = read(wanted)
+        assert client.delete('/api/v1/push/devices/' + ident, headers=OWNER).status_code == 200
+        return device
+
+    monkeypatch.setattr(notifier, '_registered', removed_just_after_reading)
+    assert deliver(app) == {'sent': 0, 'failed': 0} and app.state.requests == []
+
+
+def test_a_failed_removal_leaves_the_device_working(client, app, monkeypatch):
+    ident = add(client, Phone()).json()['id']
+    app.state.reply = lambda request: 201
+    with monkeypatch.context() as broken:
+        broken.setattr(push, 'remove', lambda c, wanted: False)
+        assert client.delete('/api/v1/push/devices/' + ident, headers=OWNER).status_code == 404
+    assert deliver(app) == {'sent': 1, 'failed': 0}
+
+
+def test_the_device_address_is_not_in_the_logs(client, app, caplog):
+    add(client, Phone())
+    app.state.reply = lambda request: 201
+    with caplog.at_level('DEBUG'):
+        assert deliver(app)['sent'] == 1
+    assert 'https://web.push.apple.com/…' in caplog.text and APPLE not in caplog.text and APPLE.rsplit('/', 1)[1] not in caplog.text
+
+
 @pytest.mark.parametrize('late', [410, 503])
 def test_a_late_answer_does_not_touch_a_renewed_registration(client, app, late):
     old, new = Phone(), Phone()

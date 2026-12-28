@@ -32,6 +32,19 @@ function unsupported() {
     : 'Ta przeglądarka nie obsługuje powiadomień.'
 }
 
+/** Not `serviceWorker.ready`: it never settles on "/control" without the slash, which the worker's scope does not cover. */
+function activated(registration: ServiceWorkerRegistration): Promise<ServiceWorkerRegistration> {
+  const pending = registration.installing ?? registration.waiting
+  if (registration.active || !pending) return Promise.resolve(registration)
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (pending.state === 'activated') resolve(registration)
+      else if (pending.state === 'redundant') reject(new Error('Przeglądarka nie uruchomiła powiadomień. Odśwież stronę i spróbuj ponownie.'))
+    }
+    pending.addEventListener('statechange', check); check()
+  })
+}
+
 export function PushDevices({ credential, onUnauthorized }: { credential: string; onUnauthorized: () => void }) {
   const [data, setData] = useState<Overview | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('')
   const [mine, setMine] = useState(remembered), scope = useRef(new AbortController()), blocked = unsupported()
@@ -54,8 +67,7 @@ export function PushDevices({ credential, onUnauthorized }: { credential: string
   const enable = () => run(async () => {
     if (!data) throw new Error('Najpierw odczytaj ustawienia powiadomień.')
     if (await Notification.requestPermission() !== 'granted') throw new Error('Telefon nie pozwolił na powiadomienia. Zezwól na nie w ustawieniach JARVIS-a w systemie.')
-    await navigator.serviceWorker.register(WORKER, { scope: '/control/' })
-    const worker = await navigator.serviceWorker.ready, key = keyBytes(data.public_key)
+    const worker = await activated(await navigator.serviceWorker.register(WORKER, { scope: '/control/' })), key = keyBytes(data.public_key)
     let subscription = await worker.pushManager.getSubscription()
     if (subscription && !sameKey(subscription.options.applicationServerKey, key)) { await subscription.unsubscribe(); subscription = null } // another JARVIS server
     subscription ??= await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
