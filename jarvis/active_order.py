@@ -7,6 +7,7 @@ Status, notes and parts are always read again from AutoLogika, so a stale pointe
 The pointer is a convenience for reading; an operation that writes must still name its order explicitly.
 """
 import json
+import threading
 import time
 
 KEY = 'active_order'
@@ -69,23 +70,53 @@ class Pointer:
     def __init__(self, previous=None):
         self.value = previous
         self.inherited = previous is not None  # until this conversation names a car itself
+        # Connection whose order numbers this conversation has seen. A number from an earlier connection means another
+        # car in the new one, so after a change only a new search (which returns new numbers) makes numbers usable.
+        self.numbers_from = None
+        # Commands of one conversation run in parallel. ``turn`` counts the ones that name or clear a car; a slower,
+        # earlier command must not bring back the car the owner has just left.
+        self.turn = 0
+        self._lock = threading.Lock()  # remember() runs in a worker thread
+
+    def begin(self):
+        """Called first by a command that names or clears a car, before it waits for anything."""
+        with self._lock:
+            self.turn += 1
+            return self.turn
 
     def current(self, source, now=None):
         return self.value if valid(self.value, source, now) else None
 
-    def forget(self):
-        self.value, self.inherited = None, False
+    def forget(self, turn=None):
+        """Returns the dropped order; the caller then removes the saved copy with ``discard``."""
+        with self._lock:
+            if turn is not None and turn != self.turn:
+                return None
+            dropped, self.value, self.inherited = self.value, None, False
+            return dropped
 
-    def remember(self, c, order, source, now=None, chosen=True):
+    def discard(self, c, dropped):
+        """Remove the saved copy of a dropped order, so the next conversation does not start with it. Kept when this
+        conversation has chosen the same order again, or another conversation saved a different one."""
+        with self._lock:
+            if not (self.value and (self.value['id'], self.value['source']) == (dropped['id'], dropped['source'])):
+                clear(c, dropped)
+
+    def remember(self, c, order, source, now=None, chosen=True, turn=None):
         """Point at an order just read from ``source`` (the caller has checked the connection is still the same).
-        ``chosen`` False: the inherited order was only read again, so it stays marked as inherited."""
+        ``chosen`` False: the inherited order was only read again, so it stays marked as inherited.
+        ``turn`` of an earlier command than the newest one: the order is only described, nothing is changed."""
         value = {'id': order['id'], 'label': label(order), 'source': source, 'at': time.time() if now is None else now}
-        if order.get('status') == 'WYDANE' or order.get('archived_at'):
-            if self.value and self.value['id'] == order['id']:
-                self.forget()
-            clear(c, value)
-            return None
-        self.value = value
-        self.inherited = self.inherited and not chosen
-        save(c, value)
-        return value
+        closed = order.get('status') == 'WYDANE' or bool(order.get('archived_at'))
+        with self._lock:
+            if turn is not None and turn != self.turn:
+                return None if closed else value
+            if closed:
+                if self.value and self.value['id'] == order['id']:
+                    self.value, self.inherited = None, False
+                clear(c, value)
+                return None
+            self.value = value
+            self.inherited = self.inherited and not chosen
+            save(c, value)
+            return value

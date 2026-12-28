@@ -418,9 +418,13 @@ class Session:
                 action['interrupted'] = True
 
     def owner_answer(self):
-        """The owner's last clear answer since the question, one utterance (turn) at a time; None when there is none."""
+        """The owner's last clear answer since the question, one utterance (turn) at a time; None when there is none.
+        A transcript that arrives while the question is still being spoken may belong to the command itself
+        ("tak, otwórz bramę"), so it is not an answer; cutting in counts as a new turn."""
         turns = {}
         for turn, text in self.heard:
+            if self.gate_prompt is not None and turn <= self.gate_prompt['asked']:
+                continue
             turns[turn] = turns.get(turn, '') + text
         answers = [said for text in turns.values() if (said := intents.answer(text)) is not None]
         return answers[-1] if answers else None
@@ -445,8 +449,18 @@ class Session:
     def register(self, call_id, name, args):
         """Called before the command's task starts: an interruption may be the very next message."""
         signature = action_signature(name, args)
-        if signature:
-            self.actions[call_id] = {'signature': signature, 'interrupted': False, 'ended': None, 'result': None, 'done': asyncio.Event()}
+        if signature or tool_catalog.is_device(name) and isinstance(args, dict) and args.get('akcja') == 'stop':
+            self.actions[call_id] = {'name': name, 'signature': signature, 'replaces': self.replaced_by(name, signature), 'interrupted': False,
+                                     'ended': None, 'result': None, 'done': asyncio.Event()}
+
+    def replaced_by(self, name, signature):
+        """Earlier commands on the same thing that a new, different one makes out of date, once it is really carried out:
+        after "zamknij" the result of "otwórz" no longer describes the gate, and asking for it again is a new request."""
+        if signature and any(a['interrupted'] and a['signature'] == signature for a in self.actions.values()):
+            return ()  # the model is repeating what was interrupted, not moving on
+        return tuple(call_id for call_id, a in self.actions.items()
+                     if tool_catalog.same_thing(a['name'], name) and (a['signature'] != signature if tool_catalog.is_device(name) else a['name'] != name)
+                     and (a['interrupted'] or a['ended'] is not None))
 
     async def hold_repeat(self, call_id, signature):
         """gemini-3.8-live can drop an interrupted call and issue the same one again under a new id. For the gate that
@@ -458,8 +472,11 @@ class Session:
                 break
             if action['interrupted'] and action['signature'] == signature:
                 await action['done'].wait()
+                later = [a for a in self.actions.values() if earlier_id in a['replaces']]
+                for other in later:
+                    await other['done'].wait()
                 self.actions.pop(earlier_id, None)
-                if action['result'] is not None:
+                if action['result'] is not None and not any(other['result'] is not None for other in later):
                     return {**action['result'], 'juz_wykonano': 'To samo polecenie wykonało się przed chwilą, gdy właściciel przerwał. '
                             'Nie wykonano go drugi raz; powiedz to i ponów tylko na jego wyraźną prośbę.'}
         return None
@@ -474,7 +491,7 @@ class Session:
         try:
             if name == 'brama':
                 args = await self.confirmed_args(args, prompt)
-            repeated = await asyncio.wait_for(self.hold_repeat(call_id, action['signature']), TOOL_TIMEOUT) if action else None
+            repeated = await asyncio.wait_for(self.hold_repeat(call_id, action['signature']), TOOL_TIMEOUT) if action and action['signature'] else None
             if repeated is not None:
                 result, ok = repeated, True
             elif handler is None:

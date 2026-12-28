@@ -14,7 +14,8 @@ READ, CONVERSATION, NOTE, PHYSICAL = 'READ', 'CONVERSATION', 'NOTE', 'PHYSICAL'
 SPOKEN = 'SPOKEN'  # a clear "tak" transcribed after the question, checked by live_voice.Session, never by the model's flag
 MAX_TEXT = 2000
 # 'free': values of ``akcja`` that change nothing or must never be held back (stopping the gate).
-_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'silentable', 'siri'}
+# 'about': what several tools change together, e.g. adding and closing a task; without it a tool stands alone.
+_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'silentable', 'siri', 'about'}
 _TYPES = {'STRING', 'INTEGER', 'NUMBER', 'BOOLEAN'}
 
 CATALOG = (
@@ -50,14 +51,14 @@ CATALOG = (
      'description': 'Zlecenie, o którym właśnie rozmawiacie („to auto”, „to zlecenie”): sprawdzenie, ustawienie („pracuję teraz przy…”) albo wyczyszczenie („skończyłem z tym autem”). Nie zmienia niczego w AutoLogice.',
      'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['pokaz', 'ustaw', 'wyczysc']},
                                                      'id': {'type': 'INTEGER', 'description': 'Numer zlecenia, tylko dla akcji ustaw'}}, 'required': ['akcja']}},
-    {'name': 'dodaj_zadanie', 'level': NOTE, 'silentable': True,
+    {'name': 'dodaj_zadanie', 'level': NOTE, 'about': 'zadania', 'silentable': True,
      'description': 'Dodaje zadanie albo przypomnienie do listy zadań właściciela.',
      'parameters': {'type': 'OBJECT', 'properties': {'tresc': {'type': 'STRING'},
                                                      'termin': {'type': 'STRING', 'description': 'Opcjonalnie RRRR-MM-DD'}},
                     'required': ['tresc']}},
     {'name': 'lista_zadan', 'level': READ,
      'description': 'Otwarte zadania właściciela.'},
-    {'name': 'zakoncz_zadanie', 'level': NOTE, 'silentable': True,
+    {'name': 'zakoncz_zadanie', 'level': NOTE, 'about': 'zadania', 'silentable': True,
      'description': 'Oznacza zadanie jako wykonane. Podaj numer z lista_zadan albo kilka słów z treści.',
      'parameters': {'type': 'OBJECT', 'properties': {'nr': {'type': 'INTEGER'}, 'opis': {'type': 'STRING'}}}},
     {'name': 'stan_systemu', 'level': READ,
@@ -70,11 +71,11 @@ CATALOG = (
          'temperatura': {'type': 'NUMBER', 'description': 'Zadana temperatura warsztatu w °C (5–28), dla akcji ustaw'},
          'czas_dojscia_min': {'type': 'INTEGER', 'description': 'Opcjonalnie: w ile minut dojść do temperatury'}},
          'required': ['akcja']}},
-    {'name': 'naucz_sie', 'level': NOTE,
+    {'name': 'naucz_sie', 'level': NOTE, 'about': 'zasady',
      'description': 'Zapisuje zasadę zachowania podaną przez właściciela („od teraz…”, „zawsze…”). Obowiązuje od razu i w kolejnych rozmowach.',
      'parameters': {'type': 'OBJECT', 'properties': {'zasada': {'type': 'STRING', 'description': 'Jedno zdanie w trybie polecenia dla JARVIS-a'}},
                     'required': ['zasada']}},
-    {'name': 'zapomnij_zasade', 'level': NOTE,
+    {'name': 'zapomnij_zasade', 'level': NOTE, 'about': 'zasady',
      'description': 'Usuwa nauczoną zasadę. Podaj kilka słów z jej treści.',
      'parameters': {'type': 'OBJECT', 'properties': {'opis': {'type': 'STRING'}}, 'required': ['opis']}},
     {'name': 'tryb_cichy', 'level': CONVERSATION, 'siri': False,
@@ -104,6 +105,8 @@ def _validate(catalog):
             raise ValueError('Invalid tool description: ' + name)
         if tool['level'] in (READ, CONVERSATION) and (tool.get('silentable') or tool.get('confirm')):
             raise ValueError('Only a change can be silent or confirmed: ' + name)
+        if tool.get('about') and tool['level'] != NOTE:
+            raise ValueError('Only notes share a subject: ' + name)
         if tool.get('confirm') and ('potwierdzone' not in properties or tool.get('siri', True)):
             raise ValueError('Spoken confirmation needs a live conversation: ' + name)
 
@@ -124,6 +127,16 @@ def changes(name, args):
     tool = BY_NAME.get(name)
     action = args.get('akcja') if isinstance(args, dict) else None
     return tool is not None and tool['level'] in (NOTE, PHYSICAL) and not (isinstance(action, str) and action in tool.get('free', ()))
+
+
+def same_thing(one, other):
+    """Two changing tools whose effects can undo each other."""
+    one, other = BY_NAME.get(one), BY_NAME.get(other)
+    return bool(one and other) and one.get('about', one['name']) == other.get('about', other['name'])
+
+
+def is_device(name):
+    return name in BY_NAME and BY_NAME[name]['level'] == PHYSICAL
 
 
 def _fits(value, kind):

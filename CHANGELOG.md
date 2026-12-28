@@ -4,7 +4,7 @@
 - Argumenty od modelu są sprawdzane przed wykonaniem. Polecenie zmieniające coś z nieznanym argumentem („wyłącz grzanie w biurze”) jest odrzucane, a nie wykonywane częściowo. Zatrzymania bramy zbędny argument nie blokuje.
 - Błąd w opisie narzędzia albo brak jego obsługi zatrzymuje program lub rozmowę zamiast osłabiać zasadę.
 
-Wykonane kontrole: `pytest -q` **1238 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
+Wykonane kontrole: `pytest -q` **1289 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
 
 Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie ma; dojdzie po GPT-104 razem z dowodem właściciela.
 
@@ -14,18 +14,18 @@ Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie m
 - **„Stop” bez pytania i bez przerwy** działa tylko po zaznaczeniu w *Ustawienia → Brama* „Stop ma osobny sygnał, sprawdzony na bramie”. Różne adresy lub nazwy tego nie dowodzą. Domyślnie wyłączone. „Stop” na przycisku ruchu nigdy nie jest tak traktowany.
 - **„Stop” na bramie z jednym przyciskiem** (decyzja właściciela z 2026-12-28: naciśnięcie w trakcie ruchu zatrzymuje bramę). JARVIS od razu wysyła impuls, bez pytania i bez przerwy, ale tylko gdy sam uruchomił bramę z położenia krańcowego i minęło mniej niż 80% ustawionego „czasu ruchu”. W każdym innym przypadku odmawia i mówi dlaczego, bo ten sam impuls uruchomiłby stojącą bramę. Drugie „stop” nic nie wysyła. Po starcie JARVIS-a, błędzie sterownika i zmianie ustawień bramy pierwszy przejazd musi się skończyć, zanim „stop” zacznie działać, bo wcześniej nie wiadomo, skąd brama ruszyła.
 
-Wykonane kontrole: `pytest -q` **1208 PASS / 78 skip** (`tests/test_gate_confirmation.py`, 40), vitest, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1252 PASS / 78 skip** (`tests/test_gate_confirmation.py`, 43), vitest, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcji Gemini (do 1,5 s oczekiwania), więc w hałasie JARVIS może zapytać drugi raz. To nie jest rozpoznanie głosu właściciela. „Stop” czeka na polecenie właśnie wysyłane do sterownika (do limitu czasu sterownika, kilkanaście sekund). Do awaryjnego zatrzymania służy pilot lub przycisk. „Czas ruchu” trzeba ustawić na prawdziwy czas otwierania (domyślnie 15 s), bo za długi pozwoliłby uruchomić bramę, która już stanęła. JARVIS nie widzi, że ktoś zatrzymał ją pilotem.
 
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
-- Każda rozmowa ma własne wskazanie, więc dwa urządzenia sobie nie przeszkadzają. Nowa rozmowa przejmuje ostatnie zlecenie raz, na starcie, i oznacza je jako „z poprzedniej rozmowy”. Zapisany jest tylko numer, auto i rejestracja, na 4 godziny; stan jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta, po zmianie połączenia z AutoLogiką (także w trakcie odpowiedzi) i gdy nowe auto nie zostało jednoznacznie znalezione albo odczytane. Odpowiedź AutoLogiki, która przyszła po zmianie połączenia, jest odrzucana. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
+- Każda rozmowa ma własne wskazanie, więc dwa urządzenia sobie nie przeszkadzają. Nowa rozmowa przejmuje ostatnie zlecenie raz, na starcie, i oznacza je jako „z poprzedniej rozmowy”. Zapisany jest tylko numer, auto i rejestracja, na 4 godziny; stan jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta, po zmianie połączenia z AutoLogiką (także w trakcie odpowiedzi) i gdy nowe auto nie zostało jednoznacznie znalezione albo odczytane. Odpowiedź AutoLogiki, która przyszła po zmianie połączenia, jest odrzucana, a numer zlecenia nigdy nie jest wysyłany do innego połączenia niż to, z którego pochodzi. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
 - **Przerwane polecenie nie wykona się dwa razy** (`live_voice.Session`): użytkownicy Gemini Live zgłaszają, że `gemini-3.8-live` po przerwaniu potrafi zgubić wynik i wydać to samo polecenie z nowym numerem ([186229](https://discuss.ai.google.dev/t/186229), [196216](https://discuss.ai.google.dev/t/196216)). Przy bramie jednoprzyciskowej byłby to drugi impuls. Powtórka dostaje teraz jednorazowo pierwszy wynik, kolejna prośba wykonuje się normalnie. „Stop” i odczyt stanu nigdy nie są wstrzymywane.
 - **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
 
-Wykonane kontrole: `pytest -q` **1168 PASS / 78 skip** (nowe `tests/test_active_order.py`, 18, i `tests/test_live_interruption.py`, 14), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1209 PASS / 78 skip** (nowe `tests/test_active_order.py`, 49, i `tests/test_live_interruption.py`, 24), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
 

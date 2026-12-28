@@ -78,9 +78,16 @@ def test_bad_arguments_never_reach_the_handler(name, args):
 
 
 @pytest.mark.parametrize('name,change', [
-    ('czas', {'silentable': True}), ('czas', {'level': 'INNE'}), ('czas', {'ryzyko': 1}), ('zapamietaj', {'confirm': 'SPOKEN'}), ('brama', {'siri': True}),
+    ('czas', {'silentable': True}), ('czas', {'level': 'INNE'}), ('czas', {'ryzyko': 1}), ('zapamietaj', {'confirm': 'SPOKEN'}), ('brama', {'siri': True}), ('brama', {'about': 'zadania'}),
     ('brama', {'free': ('otworz_wszystko',)}), ('brama', {'confirm': 'CLICK'}), ('znajdz_zlecenie', {'parameters': {'type': 'OBJECT', 'properties': {}, 'required': ['fraza']}})])
 def test_a_mistake_in_the_catalog_is_caught_at_start(name, change):
     catalog = [{**tool, **change} if tool['name'] == name else tool for tool in copy.deepcopy(CATALOG)]
     with pytest.raises(ValueError):
         tool_catalog._validate(catalog)
+
+
+def test_what_changes_the_same_thing():
+    assert tool_catalog.same_thing('dodaj_zadanie', 'zakoncz_zadanie') and tool_catalog.same_thing('naucz_sie', 'zapomnij_zasade')
+    assert tool_catalog.same_thing('brama', 'brama') and not tool_catalog.same_thing('brama', 'ogrzewanie')
+    assert not tool_catalog.same_thing('zapamietaj', 'dodaj_zadanie') and not tool_catalog.same_thing('nieznane', 'nieznane')
+    assert [t['name'] for t in CATALOG if tool_catalog.is_device(t['name'])] == ['brama', 'ogrzewanie']
