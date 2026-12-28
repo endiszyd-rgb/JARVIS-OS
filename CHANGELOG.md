@@ -1,3 +1,13 @@
+## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
+
+- **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
+- Zapisany jest tylko numer, auto i rejestracja, na 4 godziny. Stan zlecenia jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta i nie przechodzi na AutoLogikę pod innym adresem. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
+- **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
+
+Wykonane kontrole: `pytest -q` **1142 PASS / 78 skip** (nowe `tests/test_active_order.py`, 6), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+
+Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wskazanie jest jedno na cały warsztat, wspólne dla urządzeń właściciela. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
+
 ## 0.25.0 — Ogrzewanie: palnik warsztatu w JARVIS-ie (2026-12-01)
 
 - **Podział ról (decyzja właściciela)**: sterownik palnika (ESP32) zostaje automatem palnikowym — rozruch, czujnik płomienia, limity, regulacja, sprzętowa pętla STB i presostatu, kasowanie awarii tylko na jego panelu; bez JARVIS-a pracuje według ostatniej nastawy. JARVIS na Raspberry Pi jest jego panelem, harmonogramem, pamięcią i głosem. Pomysł „ESP tylko przełącza przekaźniki na polecenie z Raspberry” odrzucony: zawieszenie Linuksa albo przerwa Wi-Fi przy zaniku płomienia nie może trzymać otwartego oleju. **Firmware palnika bez zmian** — JARVIS używa jego API: `GET /api/state` i `POST /api/heat` (token Bearer, 5–28 °C, dojście w minutach).

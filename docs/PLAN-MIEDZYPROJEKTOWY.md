@@ -1,0 +1,24 @@
+# Plan międzyprojektowy JARVIS OS × AutoLogika OS
+
+Źródło: decyzja Andreasa z 2026-12-28 (MASTER PLAN, identyfikatory GPT-xxx i CL-xxx). Plan M0–M8 w `JARVIS_MASTER_PLAN.md` i jego historia pozostają bez zmian. Zadania GPT-xxx są prowadzone w rejestrze AutoLogiki (`ai/workflow-state`, `.ai/agent-status.json`); tutaj są tylko zadania CL-xxx i zależności.
+
+Zasady: autor testuje, drugi agent robi recenzję, GOTOWE dopiero po recenzji. Nieuruchomione = NOT_RUN. Scalanie, wydania i produkcyjna baza: tylko zgoda Andreasa w sesji danego agenta.
+
+## Sprint 1
+
+Właściciel wszystkich zadań: Claude, zastępca i recenzent: ChatGPT. Priorytet P1.
+
+| ID | Zakres plików | Zależy od | Kryterium odbioru | Stan |
+|---|---|---|---|---|
+| CL-101 | `docs/audits/CL-101-JARVIS-2026-12-28.md` | — | Lista: istnieje / działa z dowodem / brakuje | RECENZJA |
+| CL-105 | `jarvis/active_order.py`, `live_tools` w `main.py`, `live_voice.py` | — | „To auto” działa w rozmowie i między rozmowami, wygasa, nie przenosi się między bazami, nic nie zapisuje w AutoLogice | RECENZJA |
+| CL-106 | nowy moduł potwierdzeń, `live_voice.py`, `text_agent.py` | kontrakt GPT-103 | Zapis niemożliwy bez wypowiedzi właściciela po prośbie o potwierdzenie; ponowienie nie wykonuje drugi raz | DO ZROBIENIA |
+| CL-102 | `live_voice.TOOLS`, `tool_registry.py` | kontrakt GPT-103 | Jeden opis narzędzia: schemat argumentów, poziom ryzyka, zakres uprawnień | DO ZROBIENIA |
+| CL-103 | `jarvis/autologika.py` albo nowy moduł bridge | GPT-103, do prób na żywo GPT-102/104 | Testy kontraktu na przykładach z GPT-103, błędy i powtórzenia | BLOKADA: brak kontraktu |
+| CL-104 | `text_agent.py`, `live_voice.py` | CL-103, CL-106 | Przyjęcie auta w kilku krokach, wznowienie po częściowym błędzie, odwołanie w trakcie | BLOKADA: CL-103, CL-106 |
+
+Gałąź: `feature/cl-1-fundamenty`. Wyniki testów i ograniczenia: wpis w `README.md`.
+
+## Sprinty 2–5
+
+CL-201–207 zależą od odpowiednich GPT-201–206, CL-401–406 od GPT-3xx i GPT-4xx. CL-301–308 nie zależą od AutoLogiki; istniejące sterowniki bramy, palnika i paczka Raspberry są punktem wyjścia. Szczegóły dopisujemy przy starcie sprintu.
