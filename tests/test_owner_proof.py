@@ -84,3 +84,12 @@ def test_server_policy_can_refuse_voice_and_must_check_every_binding():
 def test_the_model_has_no_way_to_pass_or_ask_for_a_proof():
     text = json.dumps(live_voice.TOOLS)
     assert 'proof' not in text and 'dowod' not in text and 'plan_sha256' not in text
+
+
+def test_a_proof_never_outlives_its_preview():
+    def lifetime(expires):
+        return owner_proof.verify(KEYS, owner_proof.issue(KEY, now=1000, preview_expires=expires, **VALUES), EXPECTED, now=1000)['exp']
+    assert lifetime(1300) == 1060 and lifetime(1020.9) == 1020
+    for late in (1000, 999):
+        with pytest.raises(owner_proof.ProofError, match='expired'):
+            owner_proof.issue(KEY, now=1000, preview_expires=late, **VALUES)
