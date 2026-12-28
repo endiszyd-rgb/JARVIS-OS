@@ -166,3 +166,31 @@ def test_two_interrupted_commands_repeated_in_order_are_both_held():
 
     calls, sent = run(script, DONE, 'ogrzewanie')
     assert calls == heat and 'juz_wykonano' in sent['c'] and 'juz_wykonano' in sent['d']
+
+
+@pytest.mark.parametrize('failed', [{'blad': 'Odczekaj 3 s'}, {'wymaga_potwierdzenia': 'Uruchomić bramę?'}])
+def test_an_opposite_command_that_was_not_carried_out_keeps_the_protection(failed):
+    close = {'akcja': 'zamknij'}
+
+    async def script(put, release, session):
+        release.set()
+        await put(('tool_call', 'a', 'brama', OPEN), ('interrupted',), ('tool_call', 'b', 'brama', close))
+        await put(('tool_call', 'c', 'brama', OPEN))
+
+    calls, sent = run(script, lambda args: failed if args == close else {'wykonano': 'toggle'})
+    assert calls == [OPEN, close] and 'juz_wykonano' in sent['c']
+
+
+@pytest.mark.parametrize('ok', [True, False])
+def test_a_repeat_waits_for_the_opposite_command_still_running(ok):
+    close = {'akcja': 'zamknij'}
+
+    async def script(put, release, session):
+        release.set()
+        await put(('tool_call', 'a', 'brama', OPEN), ('interrupted',))
+        release.clear()
+        await put(('tool_call', 'b', 'brama', close), ('tool_call', 'c', 'brama', OPEN))
+        release.set()
+
+    calls, sent = run(script, lambda args: {'blad': 'x'} if args == close and not ok else {'wykonano': 'toggle'})
+    assert calls == ([OPEN, close, OPEN] if ok else [OPEN, close]) and ('juz_wykonano' in sent['c']) is not ok
