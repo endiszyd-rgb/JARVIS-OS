@@ -72,10 +72,11 @@ def issue(key: Ed25519PrivateKey, *, now=None, ttl=MAX_AGE_SECONDS, proof_id=Non
     return _b64(body) + '.' + _b64(key.sign(body))
 
 
-def verify(keys: dict[str, Ed25519PublicKey], proof, expected, *, now=None, channels=CHANNELS):
+def verify(keys: dict[str, Ed25519PublicKey], proof, expected, *, now=None, channels=('panel',)):
     """Reference verifier for GPT-104. ``expected`` holds every BOUND value, taken from authentication and the stored
     preview, never from the request text. ``keys``: public keys pinned at pairing, by kid. The caller must still store
-    ``proof_id`` as unique in the commit transaction."""
+    ``proof_id`` as unique in the commit transaction. ``channels``: the server's policy; voice proves that someone said
+    yes, not who, so it works only when the policy names it."""
     if set(expected) != set(BOUND):
         raise TypeError('expected must hold exactly: ' + ', '.join(BOUND))
     if not isinstance(proof, str) or len(proof) > 2048 or proof.count('.') != 1:
