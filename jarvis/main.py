@@ -414,7 +414,10 @@ def create_app(db_path=None, api_key=None):
     # ---- AutoLogika live connection (settings in JARVIS) and today's brief ----
     def live_connection():
         """(adapter, source) from one read of the settings: an order number is valid only within its source."""
-        with db() as c: stored,revision=autologika_live.load_connection(c)
+        with db() as c: return connection_in(c)
+
+    def connection_in(c):
+        stored,revision=autologika_live.load_connection(c)
         adapter=autologika_live.live_adapter(stored,transport=getattr(app.state,'autologika_transport',None))
         return adapter,f'{adapter.url}#{revision}'
 
@@ -1522,27 +1525,41 @@ def create_app(db_path=None, api_key=None):
         if not live_configured(): return active_order.Pointer()
         try: source=live_connection()[1]
         except HTTPException: return active_order.Pointer()
-        with db() as c: return active_order.Pointer(active_order.load(c,source))
+        with db() as c: pointer=active_order.Pointer(active_order.load(c,source))
+        pointer.numbers_from=source
+        return pointer
 
     def live_tools(key,pointer):
-        async def workshop_read(ident=None):
-            """(data, source) from AutoLogika; refuses an answer that arrives after the connection was changed."""
+        def changed(turn):
+            pointer.forget(turn)   # a newer choice, already made on the new connection, stays
+            return HTTPException(409,'połączenie zmieniło się w trakcie, wyszukaj auto ponownie')
+        async def workshop_read(turn,ident=None,origin=None):
+            """(data, source) from AutoLogika. An order number is sent only to the connection it came from, and an answer
+            that arrives after the connection was changed is dropped; neither is retried on the new connection.
+            ``origin``: where this very number came from, taken when the command started. A search running at the same
+            time may already have moved ``pointer.numbers_from`` to the new connection."""
             adapter,source=await run_in_threadpool(live_connection)
+            if ident is not None and origin!=source: raise changed(turn)
             data=(await adapter.read(ident))['data']
-            await same_connection(source)
+            if (await run_in_threadpool(live_connection))[1]!=source: raise changed(turn)
+            if ident is None: pointer.numbers_from=source
             return data,source
-        async def same_connection(source):
-            if (await run_in_threadpool(live_connection))[1]!=source:
-                pointer.forget()
-                raise HTTPException(409,'połączenie zmieniło się w trakcie, zapytaj ponownie')
         async def current_order():
             source=(await run_in_threadpool(live_connection))[1]
             return pointer.current(source)
-        async def remember_order(order,source,chosen=True):
+        async def leave(turn):
+            """The owner moved on: this conversation and the next one must not come back to the previous car."""
+            dropped=pointer.forget(turn)
+            def clear():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE'); pointer.discard(c,dropped)
+            if dropped: await run_in_threadpool(clear)
+        async def remember_order(order,source,chosen=True,turn=None):
             def save():
                 with db() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    return pointer.remember(c,order,source,chosen=chosen)
+                    if connection_in(c)[1]!=source: raise changed(turn)   # same transaction as the write
+                    return pointer.remember(c,order,source,chosen=chosen,turn=turn)
             return await run_in_threadpool(save)
         FROM_BEFORE={'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'}
         async def brama(args):
@@ -1612,8 +1629,8 @@ def create_app(db_path=None, api_key=None):
             words=live_memory.terms(phrase)
             if not words: return {'blad':'Podaj numer rejestracyjny, markę, model albo klienta'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'}
-            pointer.forget()   # a new car was named: "to auto" must not fall back to the previous one
-            try: orders,source=await workshop_read()
+            turn=pointer.begin(); await leave(turn)   # a new car was named: "to auto" must not fall back to the previous one
+            try: orders,source=await workshop_read(turn)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             plate_query=re.sub(r'[^a-z0-9]','',live_memory.fold(phrase))
             found=[]
@@ -1626,32 +1643,35 @@ def create_app(db_path=None, api_key=None):
             found.sort(key=lambda item:-item[0])
             best=found[0][0] if found else 0
             hits=[autologika_live._summary(row) for score,row in found if score==best][:6]
-            if len(hits)==1: await remember_order(hits[0],source)
+            if len(hits)==1:
+                try: await remember_order(hits[0],source,turn=turn)
+                except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             if not hits: return {'nie_znaleziono':phrase,'uwaga':'Lista obejmuje tylko otwarte zlecenia (bez wydanych), maks. 100.'}
             return {'zlecenia':[{k:v for k,v in {'id':h['id'],'auto':' '.join(str(h.get(x)) for x in ('make','model') if h.get(x)),
                                  'rejestracja':h.get('plate'),'klient':h.get('customer'),'opis':h.get('title'),'status':h['status_label'],
                                  'termin':h.get('due_at')}.items() if v} for h in hits],
                     **({'uwaga':'Pasuje kilka — zapytaj, o które chodzi.'} if len(hits)>1 else {})}
         async def szczegoly_zlecenia(args):
-            ident=args.get('id')
+            ident,origin=args.get('id'),pointer.numbers_from
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             if ident is not None and (type(ident) is not int or ident<=0): return {'blad':'Podaj numer zlecenia'}
+            turn=pointer.turn if ident is None else pointer.begin()
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
             try:
                 current=await current_order()
                 if ident is None:
                     if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
-                    ident,chosen=current['id'],False
+                    ident,origin,chosen=current['id'],current['source'],False
                 else:
                     chosen=True
-                    if current is None or current['id']!=ident: pointer.forget()   # another car was named, even if reading it fails
-                data,source=await workshop_read(ident)
+                    if current is None or current['id']!=ident: await leave(turn)   # another car was named, even if reading it fails
+                data,source=await workshop_read(turn,ident,origin)
+                await remember_order(data['order'],source,chosen,turn)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             def short(value):
                 if isinstance(value,dict): return {k:short(v) for k,v in list(value.items())[:20] if v not in (None,'',[],{})}
                 if isinstance(value,list): return [short(v) for v in value[:10]]
                 return value[:300] if isinstance(value,str) else value
-            await remember_order(data['order'],source,chosen)
             inherited=pointer.inherited
             order=autologika_live._summary(data['order'])
             return {**(FROM_BEFORE if inherited else {}),
@@ -1661,30 +1681,26 @@ def create_app(db_path=None, api_key=None):
         async def aktualne_zlecenie(args):
             action=args.get('akcja')
             if action not in ('pokaz','ustaw','wyczysc'): return {'blad':'Nieznana akcja'}
+            turn=pointer.turn if action=='pokaz' else pointer.begin()
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
-            ident=args.get('id')
+            ident,origin=args.get('id'),pointer.numbers_from
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             try:
                 current=await current_order()
                 if action=='wyczysc':
-                    pointer.forget()
-                    if current:
-                        def forget():
-                            with db() as c:
-                                c.execute('BEGIN IMMEDIATE'); active_order.clear(c,current)
-                        await run_in_threadpool(forget)
+                    await leave(turn)
                     return {'wyczyszczono':current is not None}
                 if action=='pokaz':
                     if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
-                    ident=current['id']
+                    ident,origin=current['id'],current['source']
                 else:
                     if type(ident) is not int or ident<=0:
-                        pointer.forget(); return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
-                    if current is None or current['id']!=ident: pointer.forget()
-                data,source=await workshop_read(ident)
+                        await leave(turn); return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
+                    if current is None or current['id']!=ident: await leave(turn)
+                data,source=await workshop_read(turn,ident,origin)
                 order=data['order']
+                saved=await remember_order(order,source,action=='ustaw',turn)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
-            saved=await remember_order(order,source,action=='ustaw')
             inherited=pointer.inherited
             info=autologika_live._summary(order)
             if saved is None:

@@ -402,6 +402,12 @@ INTERRUPTED_GRACE_SECONDS = 2
 TRANSCRIPT_WAIT_SECONDS = 1.5
 
 
+# Commands that act on the same thing: after "zamknij" the result of an earlier "otwórz" no longer describes the gate.
+SAME_THING = {'brama': 'brama', 'ogrzewanie': 'ogrzewanie', 'dodaj_zadanie': 'zadania', 'zakoncz_zadanie': 'zadania',
+              'zapamietaj': 'pamiec', 'naucz_sie': 'zasady', 'zapomnij_zasade': 'zasady'}
+DEVICES = ('brama', 'ogrzewanie')
+
+
 def action_signature(name, args):
     """Identity of a command that changes something, or None for reads and for stopping the gate (never held back)."""
     args = args if isinstance(args, dict) else {}
@@ -502,8 +508,22 @@ class Session:
     def register(self, call_id, name, args):
         """Called before the command's task starts: an interruption may be the very next message."""
         signature = action_signature(name, args)
+        self.supersede(name, args, signature)
         if signature:
             self.actions[call_id] = {'signature': signature, 'interrupted': False, 'ended': None, 'result': None, 'done': asyncio.Event()}
+
+    def supersede(self, name, args, signature):
+        """A later, different command on the same thing: asking for the earlier one again is then a real request."""
+        thing = SAME_THING.get(name)
+        if thing is None or (name in DEVICES and isinstance(args, dict) and args.get('akcja') == 'stan'):
+            return
+        if any(a['interrupted'] and a['signature'] == signature for a in self.actions.values()):
+            return  # the model is repeating what was interrupted, not moving on
+        for call_id, action in list(self.actions.items()):
+            earlier = action['signature'].split(':', 1)[0]
+            different = action['signature'] != signature if name in DEVICES else earlier != name
+            if SAME_THING[earlier] == thing and different and (action['interrupted'] or action['ended'] is not None):
+                self.actions.pop(call_id)
 
     async def hold_repeat(self, call_id, signature):
         """gemini-3.8-live can drop an interrupted call and issue the same one again under a new id. For the gate that

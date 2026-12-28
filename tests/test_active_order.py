@@ -1,5 +1,6 @@
 """CL-105: "to auto" means the order the owner and JARVIS are talking about; AutoLogika stays read-only."""
 import asyncio
+import contextlib
 import json
 import sqlite3
 
@@ -7,7 +8,7 @@ import httpx
 import pytest
 
 from jarvis import active_order
-from test_live_memory import (FIXTURES, OWNER, PIN, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
+from test_live_memory import (FIXTURES, OWNER, PIN, ToolScript, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
 
 
 def results(provider):
@@ -158,8 +159,92 @@ def test_connection_changed_while_autologika_answers(client, name, args, path): 
     client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
     provider, _ = talk(client, [('to auto', name, args), ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
     changed, empty = results(provider)
-    assert changed == {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, zapytaj ponownie'}
+    assert changed == {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, wyszukaj auto ponownie'}
     assert empty == {'brak': 'Nie ma aktualnego zlecenia'}
+
+
+CHANGED = {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, wyszukaj auto ponownie'}
+
+
+@pytest.mark.parametrize('searched', [False, True])
+@pytest.mark.parametrize('name,args', [('szczegoly_zlecenia', {}), ('szczegoly_zlecenia', {'id': 1}),
+                                       ('aktualne_zlecenie', {'akcja': 'pokaz'}), ('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1})])
+def test_connection_changed_after_choosing_the_car_but_before_reading_it(client, tmp_path, monkeypatch, name, args, searched):  # noqa: F811
+    """Both workshops have an order 1; the number of the first must never be asked for in the second, not even when a
+    parallel search has just read the new list (``searched``)."""
+    enable(client)
+    connect_autologika(client)
+    asked = []
+
+    def workshops(request):
+        asked.append((request.url.port, request.url.path))
+        return autologika_handler(request)
+
+    client.app_ref.state.autologika_transport = httpx.MockTransport(workshops)
+    current, armed = active_order.Pointer.current, []
+
+    def barrier(self, source, now=None):
+        value = current(self, source, now)
+        if value and armed:
+            armed.pop()
+            # exactly between taking the number and starting the request; this runs on the server's own loop, so no HTTP
+            with contextlib.closing(sqlite3.connect(tmp_path / 'live.db')) as db, db:
+                db.execute("UPDATE device_config SET value=replace(value,':8787',':9999'),revision=revision+1 WHERE id='autologika'")
+                revision = db.execute("SELECT revision FROM device_config WHERE id='autologika'").fetchone()[0]
+            if searched:
+                self.numbers_from = f'http://127.0.0.1:9999#{revision}'
+        return value
+
+    def arm(self, *a, **k):
+        value = remember(self, *a, **k)
+        armed.append(1)
+        return value
+
+    remember = active_order.Pointer.remember
+    monkeypatch.setattr(active_order.Pointer, 'remember', arm)
+    monkeypatch.setattr(active_order.Pointer, 'current', barrier)
+    provider, _ = talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('co z tym autem', name, args)])
+    assert results(provider)[1] == CHANGED
+    assert (9999, '/api/order/1') not in asked
+
+
+def test_a_number_from_the_old_connection_is_refused_until_a_new_search(client):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    changes = [1]
+
+    async def change_after_search(request):
+        response = autologika_handler(request)
+        if request.url.path == '/api/order/1' and changes:
+            changes.pop()
+            await asyncio.to_thread(change_address, client)
+        return response
+
+    client.app_ref.state.autologika_transport = httpx.MockTransport(change_after_search)
+    provider, _ = talk(client, [('nr 1', 'szczegoly_zlecenia', {'id': 1}), ('nr 1', 'szczegoly_zlecenia', {'id': 1}),
+                                ('nr 1', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}),
+                                ('touran', 'znajdz_zlecenie', {'fraza': 'Touran'}), ('nr 1', 'szczegoly_zlecenia', {'id': 1})])
+    first, repeated, chosen, found, detail = results(provider)
+    assert first == repeated == chosen == CHANGED and found['zlecenia'][0]['id'] == 1 and detail['zlecenie']['id'] == 1
+
+
+def test_connection_changed_between_the_last_check_and_saving(client, monkeypatch):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    changes = []
+    from jarvis import autologika as adapter_module
+    original = adapter_module.load_connection
+
+    def load(c):
+        stored, revision = original(c)
+        if c.in_transaction:  # only the check made together with the write
+            changes.append(1)
+            return stored, revision + 1
+        return stored, revision
+
+    monkeypatch.setattr(adapter_module, 'load_connection', load)
+    provider, _ = talk(client, [('ustaw', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('pokaż', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
+    assert changes and results(provider) == [CHANGED, {'brak': 'Nie ma aktualnego zlecenia'}]
 
 
 @pytest.mark.parametrize('change', [{'status': 'WYDANE'}, {'archived_at': '2026-12-28 10:00:00'}])
@@ -222,3 +307,109 @@ def test_siri_thread_keeps_its_car_when_another_device_changes_it(tmp_path, monk
             assert 'nr 1, Volkswagen Touran' in system and 'Skoda Fabia' not in system
         result = google.bodies[2]['contents'][-1]['parts'][0]['functionResponse']['response']
         assert result['zlecenie']['id'] == 1 and result['z_poprzedniej_rozmowy']
+
+
+SHOW = ('i co teraz', 'aktualne_zlecenie', {'akcja': 'pokaz'})
+
+
+@pytest.mark.parametrize('late', [('szczegoly_zlecenia', {}), ('szczegoly_zlecenia', {'id': 1}), ('aktualne_zlecenie', {'akcja': 'pokaz'}), ('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1})])
+@pytest.mark.parametrize('newer,left', [(('aktualne_zlecenie', {'akcja': 'wyczysc'}), None), (('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 2}), 2),
+                                        (('szczegoly_zlecenia', {'id': 2}), 2), (('znajdz_zlecenie', {'fraza': 'Fabia'}), 2)])
+def test_a_late_answer_does_not_bring_back_the_car_the_owner_left(client, tmp_path, monkeypatch, late, newer, left):  # noqa: F811
+    """The model may run commands in parallel: the earlier one is still waiting for AutoLogika when the owner moves on."""
+    enable(client)
+    connect_autologika(client)
+    state = {'reads': 0, 'done': False}
+
+    async def slow(request):
+        if request.url.path == '/api/order/1':
+            state['reads'] += 1
+            if state['reads'] == 2:
+                provider = ToolScript.instances[-1]
+                await provider.queue.put(('tool_call', 'parallel', *newer))
+                async with asyncio.timeout(5):
+                    while not state['done']:
+                        await asyncio.sleep(0.01)
+        return autologika_handler(request)
+
+    respond = ToolScript.send_tool_response
+
+    async def send_tool_response(self, responses):
+        if responses[0]['id'] == 'parallel':
+            assert 'blad' not in responses[0]['response']
+            state['done'] = True
+        else:
+            await respond(self, responses)
+
+    monkeypatch.setattr(ToolScript, 'send_tool_response', send_tool_response)
+    client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
+    provider, _ = talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('a to auto', *late), SHOW])
+    first, answered, shown = results(provider)
+    assert state['done'] and 'blad' not in answered
+    assert shown.get('aktualne', {}).get('id') == left
+    with contextlib.closing(sqlite3.connect(tmp_path / 'live.db')) as db:
+        row = db.execute("SELECT value FROM device_config WHERE id='active_order'").fetchone()
+    assert (json.loads(row[0])['id'] if row else None) == left
+
+
+def test_an_earlier_command_cannot_forget_a_newer_choice(store):
+    pointer = active_order.Pointer()
+    earlier, newer = pointer.begin(), pointer.begin()
+    pointer.remember(store, JEEP, 'a#1', turn=newer)
+    pointer.forget(earlier)
+    assert pointer.value['id'] == JEEP['id']
+    assert pointer.remember(store, {'id': 99}, 'a#1', turn=earlier)['id'] == 99 and pointer.value['id'] == JEEP['id']
+    pointer.forget(newer)
+    assert pointer.value is None
+
+
+@pytest.mark.parametrize('phrase', ['Lamborghini', 'Testowy'])  # nothing found, several found
+def test_an_abandoned_car_does_not_come_back_in_the_next_conversation(client, phrase):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('a tamto', 'znajdz_zlecenie', {'fraza': phrase})])
+    provider, _ = talk(client, [SHOW])
+    assert results(provider) == [{'brak': 'Nie ma aktualnego zlecenia'}] and 'Touran' not in provider.system
+
+
+def test_leaving_a_car_keeps_what_another_conversation_saved(store):
+    mine, other = active_order.Pointer(), active_order.Pointer()
+    mine.remember(store, JEEP, 'a#1')
+    other.remember(store, {'id': 99, 'make': 'Inny'}, 'a#1')
+    mine.discard(store, mine.forget())
+    assert active_order.load(store, 'a#1')['id'] == 99
+    other.discard(store, {**other.value})  # chosen again before the removal ran
+    assert active_order.load(store, 'a#1')['id'] == 99
+
+
+def test_an_old_connection_answering_late_keeps_the_new_choice(client):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    state = {'reads': 0, 'done': False}
+
+    async def slow(request):
+        if request.url.path == '/api/order/1':
+            state['reads'] += 1
+            if state['reads'] == 1:
+                await asyncio.to_thread(change_address, client)
+                provider = ToolScript.instances[-1]
+                await provider.queue.put(('tool_call', 'parallel', 'znajdz_zlecenie', {'fraza': 'Fabia'}))
+                async with asyncio.timeout(5):
+                    while not state['done']:
+                        await asyncio.sleep(0.01)
+        return autologika_handler(request)
+
+    respond = ToolScript.send_tool_response
+
+    async def send_tool_response(self, responses):
+        if responses[0]['id'] == 'parallel':
+            state['done'] = True
+        else:
+            await respond(self, responses)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ToolScript, 'send_tool_response', send_tool_response)
+        client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
+        provider, _ = talk(client, [('nr 1', 'szczegoly_zlecenia', {'id': 1}), SHOW])
+    late, shown = results(provider)
+    assert late == CHANGED and shown['aktualne']['id'] == 2

@@ -127,3 +127,42 @@ def test_without_an_interruption_nothing_changes():
 def test_gemini_cancellation_message_is_understood():
     assert list(live_voice.GeminiLive.translate({'toolCallCancellation': {'ids': ['x', 'y']}})) == [('tool_cancelled', ['x', 'y'])]
     assert list(live_voice.GeminiLive.translate({'toolCallCancellation': {}})) == []
+
+
+@pytest.mark.parametrize('between', [{'akcja': 'zamknij'}, {'akcja': 'stop'}])
+@pytest.mark.parametrize('interrupt_first', [True, False])
+def test_the_same_command_after_an_opposite_one_is_carried_out(between, interrupt_first):
+    first = {'akcja': 'otworz'}
+
+    async def script(put, release, session):
+        release.set()
+        other = ('tool_call', 'b', 'brama', between)
+        await put(('tool_call', 'a', 'brama', first))
+        await put(*((('interrupted',), other) if interrupt_first else (other, ('interrupted',))))
+        await put(('tool_call', 'c', 'brama', first))
+
+    calls, sent = run(script, lambda args: {'wykonano': args['akcja']})
+    assert calls == [first, between, first] and 'juz_wykonano' not in sent['c']
+
+
+def test_reading_the_state_in_between_does_not_allow_a_second_impulse():
+    async def script(put, release, session):
+        release.set()
+        await put(('tool_call', 'a', 'brama', OPEN), ('interrupted',), ('tool_call', 'b', 'brama', {'akcja': 'stan'}))
+        await put(('tool_call', 'c', 'brama', OPEN))
+
+    calls, sent = run(script, DONE)
+    assert calls == [OPEN, {'akcja': 'stan'}] and 'juz_wykonano' in sent['c']
+
+
+def test_two_interrupted_commands_repeated_in_order_are_both_held():
+    heat = [{'akcja': 'ustaw', 'temperatura': 19}, {'akcja': 'ustaw', 'temperatura': 21}]
+
+    async def script(put, release, session):
+        await put(('tool_call', 'a', 'ogrzewanie', heat[0]), ('tool_call', 'b', 'ogrzewanie', heat[1]), ('interrupted',))
+        release.set()
+        await put(('tool_call', 'c', 'ogrzewanie', heat[0]))
+        await put(('tool_call', 'd', 'ogrzewanie', heat[1]))
+
+    calls, sent = run(script, DONE, 'ogrzewanie')
+    assert calls == heat and 'juz_wykonano' in sent['c'] and 'juz_wykonano' in sent['d']
