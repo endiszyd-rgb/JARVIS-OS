@@ -166,9 +166,12 @@ def test_connection_changed_while_autologika_answers(client, name, args, path): 
 CHANGED = {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, wyszukaj auto ponownie'}
 
 
-@pytest.mark.parametrize('name,args', [('szczegoly_zlecenia', {}), ('aktualne_zlecenie', {'akcja': 'pokaz'})])
-def test_connection_changed_after_choosing_the_car_but_before_reading_it(client, tmp_path, monkeypatch, name, args):  # noqa: F811
-    """Both workshops have an order 1; the number of the first must never be asked for in the second."""
+@pytest.mark.parametrize('searched', [False, True])
+@pytest.mark.parametrize('name,args', [('szczegoly_zlecenia', {}), ('szczegoly_zlecenia', {'id': 1}),
+                                       ('aktualne_zlecenie', {'akcja': 'pokaz'}), ('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1})])
+def test_connection_changed_after_choosing_the_car_but_before_reading_it(client, tmp_path, monkeypatch, name, args, searched):  # noqa: F811
+    """Both workshops have an order 1; the number of the first must never be asked for in the second, not even when a
+    parallel search has just read the new list (``searched``)."""
     enable(client)
     connect_autologika(client)
     asked = []
@@ -187,6 +190,9 @@ def test_connection_changed_after_choosing_the_car_but_before_reading_it(client,
             # exactly between taking the number and starting the request; this runs on the server's own loop, so no HTTP
             with contextlib.closing(sqlite3.connect(tmp_path / 'live.db')) as db, db:
                 db.execute("UPDATE device_config SET value=replace(value,':8787',':9999'),revision=revision+1 WHERE id='autologika'")
+                revision = db.execute("SELECT revision FROM device_config WHERE id='autologika'").fetchone()[0]
+            if searched:
+                self.numbers_from = f'http://127.0.0.1:9999#{revision}'
         return value
 
     def arm(self, *a, **k):

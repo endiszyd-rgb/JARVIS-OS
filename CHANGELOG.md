@@ -5,7 +5,7 @@
 - **Przerwane polecenie nie wykona się dwa razy** (`live_voice.Session`): użytkownicy Gemini Live zgłaszają, że `gemini-3.8-live` po przerwaniu potrafi zgubić wynik i wydać to samo polecenie z nowym numerem ([186229](https://discuss.ai.google.dev/t/186229), [196216](https://discuss.ai.google.dev/t/196216)). Przy bramie jednoprzyciskowej byłby to drugi impuls. Powtórka dostaje teraz jednorazowo pierwszy wynik, kolejna prośba wykonuje się normalnie. „Stop” i odczyt stanu nigdy nie są wstrzymywane.
 - **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
 
-Wykonane kontrole: `pytest -q` **1172 PASS / 78 skip** (nowe `tests/test_active_order.py`, 22, i `tests/test_live_interruption.py`, 14), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+Wykonane kontrole: `pytest -q` **1178 PASS / 78 skip** (nowe `tests/test_active_order.py`, 28, i `tests/test_live_interruption.py`, 14), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
 
 Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
 

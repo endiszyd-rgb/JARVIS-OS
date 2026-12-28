@@ -1533,11 +1533,13 @@ def create_app(db_path=None, api_key=None):
         def changed():
             pointer.forget()
             return HTTPException(409,'połączenie zmieniło się w trakcie, wyszukaj auto ponownie')
-        async def workshop_read(ident=None):
+        async def workshop_read(ident=None,origin=None):
             """(data, source) from AutoLogika. An order number is sent only to the connection it came from, and an answer
-            that arrives after the connection was changed is dropped; neither is retried on the new connection."""
+            that arrives after the connection was changed is dropped; neither is retried on the new connection.
+            ``origin``: where this very number came from, taken when the command started. A search running at the same
+            time may already have moved ``pointer.numbers_from`` to the new connection."""
             adapter,source=await run_in_threadpool(live_connection)
-            if ident is not None and pointer.numbers_from!=source: raise changed()
+            if ident is not None and origin!=source: raise changed()
             data=(await adapter.read(ident))['data']
             if (await run_in_threadpool(live_connection))[1]!=source: raise changed()
             if ident is None: pointer.numbers_from=source
@@ -1643,7 +1645,7 @@ def create_app(db_path=None, api_key=None):
                                  'termin':h.get('due_at')}.items() if v} for h in hits],
                     **({'uwaga':'Pasuje kilka — zapytaj, o które chodzi.'} if len(hits)>1 else {})}
         async def szczegoly_zlecenia(args):
-            ident=args.get('id')
+            ident,origin=args.get('id'),pointer.numbers_from
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             if ident is not None and (type(ident) is not int or ident<=0): return {'blad':'Podaj numer zlecenia'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
@@ -1651,11 +1653,11 @@ def create_app(db_path=None, api_key=None):
                 current=await current_order()
                 if ident is None:
                     if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
-                    ident,chosen=current['id'],False
+                    ident,origin,chosen=current['id'],current['source'],False
                 else:
                     chosen=True
                     if current is None or current['id']!=ident: pointer.forget()   # another car was named, even if reading it fails
-                data,source=await workshop_read(ident)
+                data,source=await workshop_read(ident,origin)
                 await remember_order(data['order'],source,chosen)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             def short(value):
@@ -1672,7 +1674,7 @@ def create_app(db_path=None, api_key=None):
             action=args.get('akcja')
             if action not in ('pokaz','ustaw','wyczysc'): return {'blad':'Nieznana akcja'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
-            ident=args.get('id')
+            ident,origin=args.get('id'),pointer.numbers_from
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             try:
                 current=await current_order()
@@ -1686,12 +1688,12 @@ def create_app(db_path=None, api_key=None):
                     return {'wyczyszczono':current is not None}
                 if action=='pokaz':
                     if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
-                    ident=current['id']
+                    ident,origin=current['id'],current['source']
                 else:
                     if type(ident) is not int or ident<=0:
                         pointer.forget(); return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
                     if current is None or current['id']!=ident: pointer.forget()
-                data,source=await workshop_read(ident)
+                data,source=await workshop_read(ident,origin)
                 order=data['order']
                 saved=await remember_order(order,source,action=='ustaw')
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
