@@ -56,7 +56,7 @@ def test_digest_changes_with_every_correction_even_back_to_the_same_text():
     ('telefon', '12345'), ('telefon', 'pięćset'), ('przebieg', -1), ('przebieg', 1.5), ('przebieg', True), ('przebieg', 'dużo'),
     ('przebieg', float('nan')), ('przebieg', float('inf')), ('przebieg', []), ('klient', '  '), ('usterka', 'x' * 2001), ('cena', 100),
     ('termin_diagnostyki', '2026-12-29'), ('termin_diagnostyki', '2026-12-28 08:59'), ('termin_diagnostyki', '2026-02-30 10:00'),
-    ('termin_diagnostyki', '2027-03-28 02:30'), ('termin_diagnostyki', '2028-12-29 10:00')])
+    ('termin_diagnostyki', '2027-03-28 02:30'), ('termin_diagnostyki', '2027-10-31 02:30'), ('termin_diagnostyki', '2028-12-29 10:00')])
 def test_wrong_values_are_refused_with_a_reason(field, value):
     draft = Draft()
     result = draft.update({field: value}, NOW)
@@ -81,10 +81,34 @@ def test_unfinished_draft_goes_to_exactly_one_later_conversation_of_the_same_own
     assert parking.waiting('other') == [] and parking.take('other', draft.id) is None
     with ThreadPoolExecutor(8) as pool:
         taken = list(pool.map(lambda _: parking.take('owner', draft.id), range(16)))
-    assert [d for d in taken if d] == [draft] and parking.waiting('owner') == []
-    parking.park('owner', draft)
+    handed, = [d for d in taken if d]
+    assert (handed.id, handed.fields, handed.revision) == (draft.id, draft.fields, draft.revision) and parking.waiting('owner') == []
+    parking.park('owner', handed)
     clock[0] = intake_draft.TTL_SECONDS + 1
     assert parking.take('owner', draft.id) is None and parking.drafts == {}
+
+
+def test_parking_twice_still_hands_the_draft_over_once():
+    parking, draft = Parking(), Draft()
+    draft.update({'marka': 'Jeep'}, NOW)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda _: parking.park('owner', draft), range(16)))
+        assert len(parking.waiting('owner')) == 1
+        taken = list(pool.map(lambda _: parking.take('owner', draft.id), range(16)))
+    assert sum(d is not None for d in taken) == 1
+
+
+def test_the_previous_conversation_cannot_bring_a_handed_over_draft_back():
+    parking, old = Parking(), Draft()
+    old.update(FULL, NOW)
+    parking.park('owner', old)
+    new = parking.take('owner', old.id)
+    assert parking.park('owner', old) is False and parking.take('owner', old.id) is None
+    for action in (lambda: old.update({'marka': 'Fiat'}, NOW), old.digest):
+        with pytest.raises(ValueError):
+            action()
+    new.update({'marka': 'Skoda'}, NOW)
+    assert old.fields['marka'] == 'Jeep' and new.digest()
 
 
 def test_only_the_newest_drafts_are_kept():

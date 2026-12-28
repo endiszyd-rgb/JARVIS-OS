@@ -7,6 +7,7 @@ content, so a confirmation given for one version cannot be used after a correcti
 Each conversation works on its own draft. When a conversation ends early the draft is parked and may be taken over,
 once and only on request, by a later conversation. Customer data stays in memory: nothing is written to disk or logs.
 """
+import copy
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -78,6 +79,8 @@ def _appointment(value, now):
         raise ValueError('nie ma takiej daty') from None
     if moment.astimezone(ZoneInfo('UTC')).astimezone(WARSAW).replace(tzinfo=None) != moment.replace(tzinfo=None):
         raise ValueError('ta godzina nie istnieje (zmiana czasu)')
+    if moment.utcoffset() != moment.replace(fold=1).utcoffset():
+        raise ValueError('ta godzina wypada tej nocy dwa razy (zmiana czasu), podaj inną')
     if moment <= now:
         raise ValueError('ten termin już minął')
     if moment > now + timedelta(days=366):
@@ -87,7 +90,7 @@ def _appointment(value, now):
 
 CHECKS = {'klient': _text(120), 'telefon': _phone, 'marka': _text(60), 'model': _text(60), 'rejestracja': _plate, 'vin': _vin,
           'przebieg': _mileage, 'usterka': _text(2000), 'termin_diagnostyki': _appointment}
-QUESTIONS = (('klient', 'Kto jest klientem?'), ('marka', 'Jaka marka i model?'),
+QUESTIONS = (('klient', 'Kto jest klientem?'), ('marka', 'Jaka marka, i model, jeśli go znasz?'),
              ('rejestracja', 'Jaki numer rejestracyjny?'), ('usterka', 'Co się dzieje z autem?'))
 
 
@@ -97,10 +100,13 @@ class Draft:
         self.fields = {}
         self.revision = 0
         self.touched = time.monotonic()
+        self.moved = False  # another conversation took it over; this copy is dead
 
     def update(self, changes, now=None):
         """Apply every valid field; report each refused one. A refused correction removes the old value, because the
         owner has just said it is wrong. ``None`` clears a field."""
+        if self.moved:
+            raise ValueError('ten szkic przejęła inna rozmowa')
         now = now or datetime.now(WARSAW)
         accepted, refused = {}, {}
         before = dict(self.fields)
@@ -131,6 +137,8 @@ class Draft:
 
     def digest(self):
         """Fingerprint of this exact content; refuses an incomplete draft so it can never be confirmed."""
+        if self.moved:
+            raise ValueError('ten szkic przejęła inna rozmowa')
         if self.missing():
             raise ValueError('szkic niekompletny')
         body = json.dumps({'id': self.id, 'revision': self.revision, 'fields': self.fields}, sort_keys=True, ensure_ascii=False)
@@ -155,10 +163,11 @@ class Parking:
         return kept
 
     def park(self, owner, draft):
-        if not draft.fields:
-            return False
         with self.lock:
-            self.drafts[owner] = (self._fresh(owner) + [(self.clock(), draft)])[-MAX_PARKED:]
+            if not draft.fields or draft.moved:
+                return False
+            others = [row for row in self._fresh(owner) if row[1].id != draft.id]
+            self.drafts[owner] = (others + [(self.clock(), draft)])[-MAX_PARKED:]
         return True
 
     def waiting(self, owner):
@@ -174,4 +183,8 @@ class Parking:
             if found is None:
                 return None
             self.drafts[owner] = [row for row in rows if row is not found]
-            return found[1]
+            # the new conversation gets its own copy; whoever still holds the old object can neither change nor park it
+            taken = copy.copy(found[1])
+            taken.fields = dict(found[1].fields)
+            found[1].moved = True
+            return taken

@@ -1,10 +1,10 @@
 ## Niewydane — szkic przyjęcia auta, część CL-104 (2026-12-28)
 
 - `jarvis/intake_draft.py`: dane przyjęcia zbierane w kilku wypowiedziach (klient, telefon, auto, rejestracja lub VIN, przebieg, usterka, termin). Każde pole jest sprawdzane, a odrzucona poprawka kasuje starą wartość, bo właściciel właśnie uznał ją za błędną.
-- Każda poprawka zmienia odcisk szkicu, więc potwierdzenie starszej wersji nie zadziała. Niedokończony szkic może przejąć jedna późniejsza rozmowa tego samego konta, przez 2 godziny.
+- Każda poprawka zmienia odcisk szkicu, więc potwierdzenie starszej wersji nie zadziała. Niedokończony szkic przejmuje dokładnie jedna późniejsza rozmowa tego samego konta, przez 2 godziny; poprzednia nie może go już zmienić ani odłożyć drugi raz. Godzina, która przy zmianie czasu wypada dwa razy, jest odrzucana.
 - **Narzędzie nie jest jeszcze dostępne w rozmowie.** Zapis wymaga kontraktu Bridge 2.0 (GPT-103) i potwierdzeń (CL-106).
 
-Wykonane kontrole: `pytest -q` **1196 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 28). Panel bez zmian, nie testowany ponownie.
+Wykonane kontrole: `pytest -q` **1199 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 31). Panel bez zmian, nie testowany ponownie.
 
 Ograniczenia: szkice są tylko w pamięci i znikają po restarcie. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
 
