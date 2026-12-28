@@ -19,9 +19,9 @@ def mount(app, directory=DEFAULT_DIST):
             raise HTTPException(503,'Control Center is unavailable')
         return FileResponse(path,media_type='text/html')
 
-    # PWA: installable on a phone/tablet ("Dodaj do ekranu początkowego"); no service worker,
-    # so nothing is cached offline and every request still goes through the server's auth.
-    PWA={'manifest.webmanifest':'application/manifest+json','icon.svg':'image/svg+xml','icon-maskable.svg':'image/svg+xml'}
+    # PWA: installable on a phone/tablet ("Dodaj do ekranu początkowego"). push-worker.js only shows notifications:
+    # it has no fetch handler, so nothing is cached offline and every request still goes through the server's auth.
+    PWA={'manifest.webmanifest':'application/manifest+json','icon.svg':'image/svg+xml','icon-maskable.svg':'image/svg+xml','push-worker.js':'text/javascript'}
 
     @app.get('/control/{name}',include_in_schema=False)
     def pwa_file(name:str):

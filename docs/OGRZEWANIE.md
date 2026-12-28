@@ -40,6 +40,6 @@ Adres palnika musi być w sieci lokalnej (adres prywatny albo nazwa `.local`) �
 ## Ograniczenia (0.25.0)
 
 - Nie sprawdzone z prawdziwym sterownikiem palnika — testy z symulatorem API zgodnym z firmware (stan, token, 202, limity).
-- Alarmy są w panelu i w rozmowie; JARVIS nie wysyła jeszcze powiadomień push na telefon ani SMS.
+- Alarmy są w panelu, w rozmowie i, po włączeniu w *Powiadomienia → Alarmy na telefon*, na telefonie (niesprawdzone na prawdziwym telefonie). SMS nie ma.
 - Harmonogram działa tylko, gdy działa JARVIS (Raspberry). Palnik bez JARVIS-a trzyma ostatnią nastawę.
 - HomeKit/Siri wbudowane w palnik działają dalej niezależnie od JARVIS-a.

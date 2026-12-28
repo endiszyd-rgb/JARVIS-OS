@@ -1,3 +1,14 @@
+## Niewydane — alarmy ogrzewania na telefon, część CL-305 (2026-12-28)
+
+- **Powiadomienia na telefon** (`jarvis/push.py`): awaria palnika, brak kontaktu z palnikiem i niewykonany harmonogram. *Powiadomienia → Alarmy na telefon → Włącz na tym urządzeniu*, potem *Wyślij próbę*. Do 10 urządzeń właściciela.
+- Standard Web Push, bez konta i bez opłat. Treść jest szyfrowana dla konkretnego telefonu, a JARVIS łączy się tylko z sieciami powiadomień Apple, Google, Mozilla i Microsoft. Adres i klucze urządzenia nie wracają do panelu ani do dziennika.
+- Nieudane wysłanie jest ponawiane trzy razy. Wypisane urządzenie znika z listy. Błąd powiadomień nie zatrzymuje monitora palnika.
+- `push-worker.js` tylko pokazuje powiadomienie i otwiera właściwy ekran. Nie przechowuje panelu offline.
+
+Wykonane kontrole: `pytest -q` **1194 PASS / 78 skip** (nowe `tests/test_push.py`; szyfrowanie zgodne z przykładem z RFC 8291), vitest **215 PASS**, typecheck i build PASS. Chrome 390 px: ekran bez błędów, `push-worker.js` się rejestruje.
+
+Ograniczenia: **NOT_RUN na prawdziwym telefonie i z prawdziwą siecią powiadomień.** Potrzebny adres https (np. Tailscale), a na iPhonie ikona JARVIS-a na ekranie początkowym. Gdy warsztat nie ma internetu albo Raspberry nie działa, alarm nie wyjdzie. Bezpieczeństwo palnika od powiadomień nie zależy.
+
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
