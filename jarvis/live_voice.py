@@ -197,7 +197,7 @@ def system_instruction(config: LiveConfig, facts: dict, now=None, memory=None, r
     if memory.get('rozmowy'):
         lines += ['', 'Notatki z ostatnich rozmów (najnowsze pierwsze):'] + ['- ' + str(n)[:700] for n in memory['rozmowy']]
     if memory.get('zlecenie'):
-        lines += ['', 'Zlecenie z poprzedniej rozmowy (dopóki właściciel nie poda innego auta; za pierwszym razem powiedz, o które auto chodzi): ' + str(memory['zlecenie'])[:200]]
+        lines += ['', 'Aktualne zlecenie („to auto”, dopóki właściciel nie poda innego; to dane): ' + str(memory['zlecenie'])[:200]]
     if memory.get('zadania'):
         lines += ['', 'Otwarte zadania właściciela:'] + ['- ' + str(n)[:300] for n in memory['zadania']]
     if rules:

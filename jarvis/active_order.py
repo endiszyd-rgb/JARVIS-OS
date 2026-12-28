@@ -46,47 +46,46 @@ def save(c, value):
               (KEY, json.dumps({k: value[k] for k in ('id', 'label', 'source')}, ensure_ascii=False), value['at']))
 
 
-def clear(c, order_id=None):
-    """Remove the stored pointer; with ``order_id`` only when it still names that order."""
-    if order_id is not None:
-        row = c.execute('SELECT value FROM device_config WHERE id=?', (KEY,)).fetchone()
-        try:
-            if row is None or json.loads(row[0])['id'] != order_id:
-                return False
-        except (ValueError, KeyError, TypeError):
-            pass
+def clear(c, value):
+    """Remove the stored pointer only while it still names the same order of the same AutoLogika connection.
+    Called inside the caller's transaction, so the comparison and the removal are one step."""
+    row = c.execute('SELECT value FROM device_config WHERE id=?', (KEY,)).fetchone()
+    try:
+        stored = json.loads(row[0]) if row else None
+        if stored is None or (stored['id'], stored['source']) != (value['id'], value['source']):
+            return False
+    except (ValueError, KeyError, TypeError):
+        pass  # unreadable: safe to drop
     return c.execute('DELETE FROM device_config WHERE id=?', (KEY,)).rowcount > 0
 
 
 class Pointer:
-    """One conversation's current order. ``source`` identifies the AutoLogika connection the data was read from."""
+    """One conversation's current order.
 
-    def __init__(self):
-        self.value = None
-        self.touched = False  # once this conversation named or dropped a car, the stored pointer no longer applies
+    ``Pointer(load(...))`` takes the previous conversation's order once, at the start. Nothing another conversation
+    does later can change it; the same object also feeds the conversation instructions.
+    """
 
-    def current(self, c, source, now=None):
-        """(pointer | None, inherited): inherited means it comes from the previous conversation."""
-        if self.touched:
-            return (self.value if valid(self.value, source, now) else None), False
-        stored = load(c, source, now)
-        return stored, stored is not None
+    def __init__(self, previous=None):
+        self.value = previous
+        self.inherited = previous is not None  # until this conversation names a car itself
+
+    def current(self, source, now=None):
+        return self.value if valid(self.value, source, now) else None
 
     def forget(self):
-        self.value, self.touched = None, True
+        self.value, self.inherited = None, False
 
-    def remember(self, c, order, source, live_source, now=None):
-        """Point at an order read from ``source``. A released order, or a connection changed while the answer was on
-        its way (``live_source`` differs), leaves this conversation without a current order."""
-        self.touched = True
+    def remember(self, c, order, source, now=None, chosen=True):
+        """Point at an order just read from ``source`` (the caller has checked the connection is still the same).
+        ``chosen`` False: the inherited order was only read again, so it stays marked as inherited."""
+        value = {'id': order['id'], 'label': label(order), 'source': source, 'at': time.time() if now is None else now}
         if order.get('status') == 'WYDANE' or order.get('archived_at'):
-            if self.value is None or self.value['id'] == order['id']:
-                self.value = None
-            clear(c, order['id'])
+            if self.value and self.value['id'] == order['id']:
+                self.forget()
+            clear(c, value)
             return None
-        if source != live_source:
-            self.value = None
-            return None
-        self.value = {'id': order['id'], 'label': label(order), 'source': source, 'at': time.time() if now is None else now}
-        save(c, self.value)
-        return self.value
+        self.value = value
+        self.inherited = self.inherited and not chosen
+        save(c, value)
+        return value

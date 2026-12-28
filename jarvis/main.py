@@ -1296,9 +1296,10 @@ def create_app(db_path=None, api_key=None):
         for stale in [k for k,v in phone_threads.items() if now-v['last']>THREAD_SECONDS]: phone_threads.pop(stale,None)
         thread=phone_threads.get(key)
         if thread is None:
-            thread=phone_threads[key]={'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False,'order':active_order.Pointer()}
+            order_pointer=await run_in_threadpool(start_order_pointer)   # a parallel question may have started the thread meanwhile
+            thread=phone_threads.setdefault(key,{'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False,'order':order_pointer})
         tools=live_tools('phone:'+principal.id,thread['order'])
-        memory=await run_in_threadpool(live_memory_context,config)
+        memory=await run_in_threadpool(live_memory_context,config,thread['order'])
         system=live_voice.system_instruction(config,{},memory=memory,rules=rules)+'\n\n'+text_agent.PHONE_STYLE
         async def run_tool(name,args):
             handler=tools.get(name)
@@ -1516,12 +1517,34 @@ def create_app(db_path=None, api_key=None):
     app.state.live_provider_factory=lambda config: live_voice.PROVIDERS[config.provider]()
     LIVE_ACTIONS={'stan':'status','uruchom':'toggle','otworz':'open','zamknij':'close','stop':'stop'}
 
-    def live_tools(key,order_pointer=None):
-        pointer=order_pointer or active_order.Pointer()   # one per conversation; the phone keeps it with its thread
-        def current_order(source):
-            with db() as c: return pointer.current(c,source)
-        def remember_order(order,source):
-            with db() as c: return pointer.remember(c,order,source,live_connection()[1])
+    def start_order_pointer():
+        """The previous conversation's order, read once when a conversation starts (blocking: run in a thread)."""
+        if not live_configured(): return active_order.Pointer()
+        try: source=live_connection()[1]
+        except HTTPException: return active_order.Pointer()
+        with db() as c: return active_order.Pointer(active_order.load(c,source))
+
+    def live_tools(key,pointer):
+        async def workshop_read(ident=None):
+            """(data, source) from AutoLogika; refuses an answer that arrives after the connection was changed."""
+            adapter,source=await run_in_threadpool(live_connection)
+            data=(await adapter.read(ident))['data']
+            await same_connection(source)
+            return data,source
+        async def same_connection(source):
+            if (await run_in_threadpool(live_connection))[1]!=source:
+                pointer.forget()
+                raise HTTPException(409,'połączenie zmieniło się w trakcie, zapytaj ponownie')
+        async def current_order():
+            source=(await run_in_threadpool(live_connection))[1]
+            return pointer.current(source)
+        async def remember_order(order,source,chosen=True):
+            def save():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    return pointer.remember(c,order,source,chosen=chosen)
+            return await run_in_threadpool(save)
+        FROM_BEFORE={'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'}
         async def brama(args):
             action=LIVE_ACTIONS.get(str(args.get('akcja','')))
             if action is None: return {'blad':'Nieznana akcja bramy'}
@@ -1590,9 +1613,7 @@ def create_app(db_path=None, api_key=None):
             if not words: return {'blad':'Podaj numer rejestracyjny, markę, model albo klienta'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'}
             pointer.forget()   # a new car was named: "to auto" must not fall back to the previous one
-            try:
-                adapter,source=live_connection()
-                orders=(await adapter.read())['data']
+            try: orders,source=await workshop_read()
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             plate_query=re.sub(r'[^a-z0-9]','',live_memory.fold(phrase))
             found=[]
@@ -1605,7 +1626,7 @@ def create_app(db_path=None, api_key=None):
             found.sort(key=lambda item:-item[0])
             best=found[0][0] if found else 0
             hits=[autologika_live._summary(row) for score,row in found if score==best][:6]
-            if len(hits)==1: await run_in_threadpool(remember_order,hits[0],source)
+            if len(hits)==1: await remember_order(hits[0],source)
             if not hits: return {'nie_znaleziono':phrase,'uwaga':'Lista obejmuje tylko otwarte zlecenia (bez wydanych), maks. 100.'}
             return {'zlecenia':[{k:v for k,v in {'id':h['id'],'auto':' '.join(str(h.get(x)) for x in ('make','model') if h.get(x)),
                                  'rejestracja':h.get('plate'),'klient':h.get('customer'),'opis':h.get('title'),'status':h['status_label'],
@@ -1616,22 +1637,24 @@ def create_app(db_path=None, api_key=None):
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
             if ident is not None and (type(ident) is not int or ident<=0): return {'blad':'Podaj numer zlecenia'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
-            inherited=False
             try:
-                adapter,source=live_connection()
+                current=await current_order()
                 if ident is None:
-                    current,inherited=await run_in_threadpool(current_order,source)
                     if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
-                    ident=current['id']
-                data=(await adapter.read(ident))['data']
+                    ident,chosen=current['id'],False
+                else:
+                    chosen=True
+                    if current is None or current['id']!=ident: pointer.forget()   # another car was named, even if reading it fails
+                data,source=await workshop_read(ident)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             def short(value):
                 if isinstance(value,dict): return {k:short(v) for k,v in list(value.items())[:20] if v not in (None,'',[],{})}
                 if isinstance(value,list): return [short(v) for v in value[:10]]
                 return value[:300] if isinstance(value,str) else value
-            await run_in_threadpool(remember_order,data['order'],source)
+            await remember_order(data['order'],source,chosen)
+            inherited=pointer.inherited
             order=autologika_live._summary(data['order'])
-            return {**({'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'} if inherited else {}),
+            return {**(FROM_BEFORE if inherited else {}),
                     'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
                     'czesci':[{k:p.get(k) for k in ('name','part_no','qty','status','supplier','expected_at') if p.get(k) not in (None,'')} for p in data['parts'][:15]],
                     'platnosci':[short({k:v for k,v in p.items() if k!='order_id'}) for p in data['payments'][:10]]}
@@ -1641,28 +1664,32 @@ def create_app(db_path=None, api_key=None):
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
             ident=args.get('id')
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
-            inherited=False
             try:
-                adapter,source=live_connection()
-                if action!='ustaw':
-                    current,inherited=await run_in_threadpool(current_order,source)
-                    if action=='wyczysc':
+                current=await current_order()
+                if action=='wyczysc':
+                    pointer.forget()
+                    if current:
                         def forget():
-                            with db() as c: active_order.clear(c,current['id'])
-                        pointer.forget()
-                        if current: await run_in_threadpool(forget)
-                        return {'wyczyszczono':current is not None}
+                            with db() as c:
+                                c.execute('BEGIN IMMEDIATE'); active_order.clear(c,current)
+                        await run_in_threadpool(forget)
+                    return {'wyczyszczono':current is not None}
+                if action=='pokaz':
                     if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
                     ident=current['id']
-                elif type(ident) is not int or ident<=0: return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
-                order=(await adapter.read(ident))['data']['order']
+                else:
+                    if type(ident) is not int or ident<=0:
+                        pointer.forget(); return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
+                    if current is None or current['id']!=ident: pointer.forget()
+                data,source=await workshop_read(ident)
+                order=data['order']
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
-            saved=await run_in_threadpool(remember_order,order,source)
+            saved=await remember_order(order,source,action=='ustaw')
+            inherited=pointer.inherited
             info=autologika_live._summary(order)
-            if saved is None and (order.get('status')=='WYDANE' or order.get('archived_at')):
+            if saved is None:
                 return {'zlecenie_zamkniete':active_order.label(order),'status':info['status_label']}
-            if saved is None: return {'blad':'Połączenie z AutoLogiką zmieniło się w trakcie — zapytaj ponownie'}
-            return {**({'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'} if inherited else {}),
+            return {**(FROM_BEFORE if inherited else {}),
                     'aktualne':{'id':order['id'],'auto':saved['label'],'opis':info['title'],'status':info['status_label']}}
         async def dodaj_zadanie(args):
             def add():
@@ -1774,18 +1801,16 @@ def create_app(db_path=None, api_key=None):
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
                 'ogrzewanie':ogrzewanie}
 
-    def live_memory_context(config):
+    def live_memory_context(config,pointer):
         current=None
         if live_configured():
-            try:
-                source=live_connection()[1]
-                with db() as c: current=active_order.load(c,source)
+            try: current=pointer.current(live_connection()[1])
             except HTTPException: pass
         with db() as c:
             notes=[r[0] for r in c.execute('SELECT text FROM memory ORDER BY created DESC LIMIT 15')]
             calls=live_memory.context_lines(c,config.context_calls) if config.remember_calls else []
             tasks=[t['text']+(f" (termin {t['due']})" if t['due'] else '') for t in live_memory.list_tasks(c,'open',15)]
-        return {'notatki':notes,'rozmowy':calls,'zadania':tasks,**({'zlecenie':f"nr {current['id']}, {current['label']}"} if current else {})}
+        return {'notatki':notes,'rozmowy':calls,'zadania':tasks,**({'zlecenie':f"nr {current['id']}, {current['label']}"+(' — z poprzedniej rozmowy, za pierwszym razem powiedz, o które auto chodzi' if pointer.inherited else '')} if current else {})}
 
     summary_jobs=set()
     app.state.live_summary_transport=None
@@ -1932,10 +1957,11 @@ def create_app(db_path=None, api_key=None):
             session=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
             try:
                 facts=await live_facts() if greet else {}
-                memory=await run_in_threadpool(live_memory_context,config)
+                pointer=await run_in_threadpool(start_order_pointer)
+                memory=await run_in_threadpool(live_memory_context,config,pointer)
                 await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
                 max_seconds=config.max_minutes*60
-                session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,10**9 if continuous else max_seconds,
+                session=live_voice.Session(provider,live_tools('live:'+session_id,pointer),send_client,10**9 if continuous else max_seconds,
                                            audit=lambda e,d: log_event(e,d),silent=silent)
                 await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'mode':mode,
                                            'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
@@ -2235,14 +2261,15 @@ def create_app(db_path=None, api_key=None):
         session_id=str(uuid.uuid4())
         live_sessions.add(session_id)
         provider=(app.state.phone_provider_factory or app.state.live_provider_factory)(live)
-        tools=live_tools('phone-call:'+session_id)
+        pointer=await run_in_threadpool(start_order_pointer)
+        tools=live_tools('phone-call:'+session_id,pointer)
         if not config.pin:
             async def no_gate(args): return {'blad':'Brama przez telefon działa tylko z ustawionym PIN-em (Ustawienia → Telefon).'}
             tools['brama']=no_gate
         session=None; started=time.monotonic(); limit=live.daily_minutes*60
         try:
             facts=await live_facts()
-            memory=await run_in_threadpool(live_memory_context,live)
+            memory=await run_in_threadpool(live_memory_context,live,pointer)
             await provider.connect(live,live_voice.system_instruction(live,facts,memory=memory,rules=rules,silent=silent)+'\n\n'+phone.CALL_STYLE)
             session=live_voice.Session(provider,tools,send_client,live.max_minutes*60,audit=lambda e,d: log_event(e,d),silent=silent)
             await provider.send_text('(Właściciel dzwoni do Ciebie przez telefon. Przywitaj się jednym krótkim zdaniem.)')

@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from jarvis import active_order
-from test_live_memory import (FIXTURES, OWNER, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
+from test_live_memory import (FIXTURES, OWNER, PIN, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
 
 
 def results(provider):
@@ -26,32 +26,43 @@ JEEP = {'id': 7, 'make': 'Jeep', 'model': 'Grand\nCherokee', 'plate': 'PO1'}
 
 def test_stored_pointer_expires_belongs_to_one_connection_and_survives_bad_data(store):
     assert active_order.load(store, 'a#1', 1000) is None
-    assert active_order.Pointer().remember(store, JEEP, 'a#1', 'a#1', 1000)['label'] == 'Jeep Grand Cherokee (PO1)'
+    value = active_order.Pointer().remember(store, JEEP, 'a#1', 1000)
+    assert value['label'] == 'Jeep Grand Cherokee (PO1)'
     end = 1000 + active_order.TTL_SECONDS
     assert active_order.load(store, 'a#1', end)['id'] == 7
     assert [active_order.load(store, *args) for args in (('a#1', end + 1), ('a#1', 900), ('b#1', 1000), ('a#2', 1000))] == [None] * 4
-    assert active_order.clear(store, 8) is False and active_order.load(store, 'a#1', 1000)
+    assert active_order.clear(store, {**value, 'id': 8}) is False and active_order.load(store, 'a#1', 1000)
     for broken in ('{', '[]', '{"id": true, "label": "x", "source": "a#1"}', '{"id": 7}'):
         store.execute("UPDATE device_config SET value=? WHERE id='active_order'", (broken,))
         assert active_order.load(store, 'a#1', 1000) is None
-    assert active_order.clear(store) is True and active_order.clear(store) is False
+    assert active_order.clear(store, value) is True and active_order.clear(store, value) is False
 
 
-def test_parallel_conversations_keep_their_own_car(store):
-    a, b = active_order.Pointer(), active_order.Pointer()
-    a.remember(store, {'id': 1}, 's', 's')
-    b.remember(store, {'id': 2}, 's', 's')
-    assert a.current(store, 's')[0]['id'] == 1 and b.current(store, 's')[0]['id'] == 2
-    a.forget()  # nothing leaks back from the other conversation
-    assert a.current(store, 's') == (None, False)
-    new, inherited = active_order.Pointer().current(store, 's')
-    assert new['id'] == 2 and inherited is True
+def test_parallel_conversations_keep_the_car_they_started_with(store):
+    def start():
+        return active_order.Pointer(active_order.load(store, 's'))
+    empty = start()
+    empty_other = start()
+    empty_other.remember(store, {'id': 1}, 's')
+    assert empty.current('s') is None                     # started without a car: does not inherit one later
+    x, y = start(), start()
+    y.remember(store, {'id': 2}, 's')
+    assert x.current('s')['id'] == 1 and x.inherited and y.current('s')['id'] == 2 and not y.inherited
+    x.remember(store, {'id': 1}, 's', chosen=False)
+    assert x.inherited                                    # only read again, still needs naming the car aloud
+    x.remember(store, {'id': 1}, 's')
+    assert not x.inherited
+    x.forget()
+    assert x.current('s') is None and y.current('s')['id'] == 2
 
 
-def test_answer_read_from_a_replaced_connection_is_not_remembered(store):
-    pointer = active_order.Pointer()
-    assert pointer.remember(store, {'id': 1}, 'a#1', 'b#2') is None
-    assert pointer.current(store, 'b#2') == (None, False) and active_order.load(store, 'a#1') is None
+def test_released_order_clears_only_the_same_order_of_the_same_connection(store):
+    active_order.Pointer().remember(store, {'id': 5}, 'new#2')
+    late = active_order.Pointer()
+    assert late.remember(store, {'id': 5, 'status': 'WYDANE'}, 'old#1') is None
+    assert active_order.load(store, 'new#2')['id'] == 5
+    late.remember(store, {'id': 5, 'status': 'WYDANE'}, 'new#2')
+    assert active_order.load(store, 'new#2') is None
 
 
 def test_this_car_works_within_and_between_conversations(client):  # noqa: F811
@@ -74,7 +85,7 @@ def test_this_car_works_within_and_between_conversations(client):  # noqa: F811
     second, _ = talk(client, [('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'}),
                               ('skończyłem', 'aktualne_zlecenie', {'akcja': 'wyczysc'}),
                               ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
-    assert 'Zlecenie z poprzedniej rozmowy' in second.system and 'nr 1, Volkswagen Touran (ZPL 12345)' in second.system
+    assert 'nr 1, Volkswagen Touran (ZPL 12345) — z poprzedniej rozmowy' in second.system
     shown, cleared, empty = results(second)
     assert shown['aktualne']['id'] == 1 and shown['z_poprzedniej_rozmowy'] and cleared == {'wyczyszczono': True} and empty == {'brak': 'Nie ma aktualnego zlecenia'}
 
@@ -92,17 +103,33 @@ def test_naming_another_car_without_a_single_match_drops_the_previous_one(client
     assert 'blad' in results(provider)[2] and results(provider)[3] == {'brak': 'Nie ma aktualnego zlecenia'}
 
 
-def test_failed_choice_keeps_the_current_order(client):  # noqa: F811
+@pytest.mark.parametrize('name,args', [('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 99}), ('aktualne_zlecenie', {'akcja': 'ustaw'}),
+                                       ('szczegoly_zlecenia', {'id': 99})])
+def test_failed_choice_of_another_car_does_not_fall_back_to_the_previous_one(client, name, args):  # noqa: F811
     enable(client)
     connect_autologika(client)
-    provider, _ = talk(client, [
-        ('fabia', 'znajdz_zlecenie', {'fraza': 'Fabia'}),
-        ('ustaw 99', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 99}),
-        ('ustaw bez numeru', 'aktualne_zlecenie', {'akcja': 'ustaw'}),
-        ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'}),
-    ])
-    _, missing, no_id, shown = results(provider)
-    assert missing['blad'].startswith('AutoLogika:') and 'blad' in no_id and shown['aktualne']['id'] == 2
+    provider, _ = talk(client, [('fabia', 'znajdz_zlecenie', {'fraza': 'Fabia'}), ('tamto drugie', name, args),
+                                ('co z tym autem', 'szczegoly_zlecenia', {})])
+    assert 'blad' in results(provider)[1] and results(provider)[2]['blad'].startswith('Nie wiem, o które auto')
+
+
+def test_temporary_failure_of_the_same_car_keeps_it(client):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    talk(client, [('touran', 'szczegoly_zlecenia', {'id': 1})])
+    failures = [1]
+
+    def flaky(request):
+        if request.url.path == '/api/order/1' and failures:
+            failures.pop()
+            return httpx.Response(503)
+        return autologika_handler(request)
+
+    client.app_ref.state.autologika_transport = httpx.MockTransport(flaky)
+    provider, _ = talk(client, [('co z tym autem', 'szczegoly_zlecenia', {}), ('a teraz', 'szczegoly_zlecenia', {}),
+                                ('i jeszcze', 'szczegoly_zlecenia', {})])
+    failed, again, third = results(provider)
+    assert 'blad' in failed and again['zlecenie']['id'] == 1 and again['z_poprzedniej_rozmowy'] and third['z_poprzedniej_rozmowy']
 
 
 def change_address(c):
@@ -111,20 +138,28 @@ def change_address(c):
         'enabled': True, 'url': 'http://127.0.0.1:9999', 'pin': ''}}).status_code == 200
 
 
-def test_connection_changed_while_autologika_answers(client):  # noqa: F811
+@pytest.mark.parametrize('name,args,path', [
+    ('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}, '/api/order/1'),
+    ('szczegoly_zlecenia', {'id': 1}, '/api/order/1'),
+    ('znajdz_zlecenie', {'fraza': 'Touran'}, '/api/orders'),
+    ('znajdz_zlecenie', {'fraza': 'Lamborghini'}, '/api/orders')])
+def test_connection_changed_while_autologika_answers(client, name, args, path):  # noqa: F811
     enable(client)
     connect_autologika(client)
+    reads = []
 
     async def slow(request):
-        if request.url.port == 8787 and request.url.path == '/api/order/1':  # not read by the greeting
+        reads.append(request.url.path)
+        # the greeting reads the list once by itself; the change comes during the tool's own request
+        if request.url.port == 8787 and request.url.path == path and reads.count(path) == (2 if path == '/api/orders' else 1):
             await asyncio.to_thread(change_address, client)
         return autologika_handler(request)
 
     client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
-    provider, _ = talk(client, [('ustaw Tourana', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}),
-                                ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
+    provider, _ = talk(client, [('to auto', name, args), ('nad czym pracuję', 'aktualne_zlecenie', {'akcja': 'pokaz'})])
     changed, empty = results(provider)
-    assert 'zmieniło się w trakcie' in changed['blad'] and empty == {'brak': 'Nie ma aktualnego zlecenia'}
+    assert changed == {'blad': 'AutoLogika: połączenie zmieniło się w trakcie, zapytaj ponownie'}
+    assert empty == {'brak': 'Nie ma aktualnego zlecenia'}
 
 
 @pytest.mark.parametrize('change', [{'status': 'WYDANE'}, {'archived_at': '2026-12-28 10:00:00'}])
@@ -152,4 +187,38 @@ def test_another_autologika_address_forgets_the_order(client):  # noqa: F811
     talk(client, [('fabia', 'szczegoly_zlecenia', {'id': 2})])
     change_address(client)
     provider, _ = talk(client, [('co z tym autem', 'szczegoly_zlecenia', {})])
-    assert 'Zlecenie z poprzedniej rozmowy' not in provider.system and 'blad' in results(provider)[0]
+    assert 'Aktualne zlecenie (' not in provider.system and 'blad' in results(provider)[0]
+
+
+def test_siri_thread_keeps_its_car_when_another_device_changes_it(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from jarvis.main import create_app
+    from tests.test_phone_assistant import ask, enable_live, gemini
+    from tests.test_voice_ask import KEY, OWNER as KEY_HEADER, account_with_2fa
+    monkeypatch.setenv('JARVIS_REMOTE_ACCESS', 'true')
+    app = create_app(tmp_path / 'siri.db', KEY)
+    app.state.autologika_transport = httpx.MockTransport(autologika_handler)
+    with TestClient(app, base_url='http://127.0.0.1:17321') as c:
+        enable_live(c)
+        saved = c.put('/api/v1/autologika/connection', headers=KEY_HEADER, json={'revision': 0, 'config': {
+            'enabled': True, 'url': 'http://127.0.0.1:8787', 'pin': PIN}})
+        assert saved.status_code == 200 and saved.json()['revision'] == 1
+        token = c.post('/api/v1/auth/device-keys', headers=account_with_2fa(c), json={'name': 'AirPods', 'assistant': True}).json()['token']
+        source = 'http://127.0.0.1:8787#1'
+
+        def elsewhere(order):
+            with sqlite3.connect(tmp_path / 'siri.db') as db:
+                active_order.Pointer().remember(db, order, source)
+
+        elsewhere({'id': 1, 'make': 'Volkswagen', 'model': 'Touran'})
+        call = [{'functionCall': {'name': 'szczegoly_zlecenia', 'args': {}}}]
+        google = gemini([{'text': 'Słucham.'}], call, [{'text': 'Touran.'}])
+        app.state.text_agent_transport = httpx.MockTransport(google)
+        assert ask(c, token, 'jesteś tam').json()['kind'] == 'assistant'
+        elsewhere({'id': 2, 'make': 'Skoda', 'model': 'Fabia'})
+        ask(c, token, 'co z tym autem')
+        for body in google.bodies:
+            system = body['systemInstruction']['parts'][0]['text']
+            assert 'nr 1, Volkswagen Touran' in system and 'Skoda Fabia' not in system
+        result = google.bodies[2]['contents'][-1]['parts'][0]['functionResponse']['response']
+        assert result['zlecenie']['id'] == 1 and result['z_poprzedniej_rozmowy']
