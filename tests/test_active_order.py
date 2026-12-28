@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from jarvis import active_order
-from test_live_memory import (FIXTURES, OWNER, PIN, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
+from test_live_memory import (FIXTURES, OWNER, PIN, ToolScript, autologika_handler, client, connect_autologika, enable, talk)  # noqa: F401
 
 
 def results(provider):
@@ -307,3 +307,57 @@ def test_siri_thread_keeps_its_car_when_another_device_changes_it(tmp_path, monk
             assert 'nr 1, Volkswagen Touran' in system and 'Skoda Fabia' not in system
         result = google.bodies[2]['contents'][-1]['parts'][0]['functionResponse']['response']
         assert result['zlecenie']['id'] == 1 and result['z_poprzedniej_rozmowy']
+
+
+SHOW = ('i co teraz', 'aktualne_zlecenie', {'akcja': 'pokaz'})
+
+
+@pytest.mark.parametrize('late', [('szczegoly_zlecenia', {}), ('szczegoly_zlecenia', {'id': 1}), ('aktualne_zlecenie', {'akcja': 'pokaz'}), ('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1})])
+@pytest.mark.parametrize('newer,left', [(('aktualne_zlecenie', {'akcja': 'wyczysc'}), None), (('aktualne_zlecenie', {'akcja': 'ustaw', 'id': 2}), 2),
+                                        (('szczegoly_zlecenia', {'id': 2}), 2), (('znajdz_zlecenie', {'fraza': 'Fabia'}), 2)])
+def test_a_late_answer_does_not_bring_back_the_car_the_owner_left(client, tmp_path, monkeypatch, late, newer, left):  # noqa: F811
+    """The model may run commands in parallel: the earlier one is still waiting for AutoLogika when the owner moves on."""
+    enable(client)
+    connect_autologika(client)
+    state = {'reads': 0, 'done': False}
+
+    async def slow(request):
+        if request.url.path == '/api/order/1':
+            state['reads'] += 1
+            if state['reads'] == 2:
+                provider = ToolScript.instances[-1]
+                await provider.queue.put(('tool_call', 'parallel', *newer))
+                async with asyncio.timeout(5):
+                    while not state['done']:
+                        await asyncio.sleep(0.01)
+        return autologika_handler(request)
+
+    respond = ToolScript.send_tool_response
+
+    async def send_tool_response(self, responses):
+        if responses[0]['id'] == 'parallel':
+            assert 'blad' not in responses[0]['response']
+            state['done'] = True
+        else:
+            await respond(self, responses)
+
+    monkeypatch.setattr(ToolScript, 'send_tool_response', send_tool_response)
+    client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
+    provider, _ = talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('a to auto', *late), SHOW])
+    first, answered, shown = results(provider)
+    assert state['done'] and 'blad' not in answered
+    assert shown.get('aktualne', {}).get('id') == left
+    with contextlib.closing(sqlite3.connect(tmp_path / 'live.db')) as db:
+        row = db.execute("SELECT value FROM device_config WHERE id='active_order'").fetchone()
+    assert (json.loads(row[0])['id'] if row else None) == left
+
+
+def test_an_earlier_command_cannot_forget_a_newer_choice(store):
+    pointer = active_order.Pointer()
+    earlier, newer = pointer.begin(), pointer.begin()
+    pointer.remember(store, JEEP, 'a#1', turn=newer)
+    pointer.forget(earlier)
+    assert pointer.value['id'] == JEEP['id']
+    assert pointer.remember(store, {'id': 99}, 'a#1', turn=earlier)['id'] == 99 and pointer.value['id'] == JEEP['id']
+    pointer.forget(newer)
+    assert pointer.value is None
