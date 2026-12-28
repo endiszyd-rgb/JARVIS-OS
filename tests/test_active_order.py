@@ -361,3 +361,55 @@ def test_an_earlier_command_cannot_forget_a_newer_choice(store):
     assert pointer.remember(store, {'id': 99}, 'a#1', turn=earlier)['id'] == 99 and pointer.value['id'] == JEEP['id']
     pointer.forget(newer)
     assert pointer.value is None
+
+
+@pytest.mark.parametrize('phrase', ['Lamborghini', 'Testowy'])  # nothing found, several found
+def test_an_abandoned_car_does_not_come_back_in_the_next_conversation(client, phrase):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    talk(client, [('touran', 'aktualne_zlecenie', {'akcja': 'ustaw', 'id': 1}), ('a tamto', 'znajdz_zlecenie', {'fraza': phrase})])
+    provider, _ = talk(client, [SHOW])
+    assert results(provider) == [{'brak': 'Nie ma aktualnego zlecenia'}] and 'Touran' not in provider.system
+
+
+def test_leaving_a_car_keeps_what_another_conversation_saved(store):
+    mine, other = active_order.Pointer(), active_order.Pointer()
+    mine.remember(store, JEEP, 'a#1')
+    other.remember(store, {'id': 99, 'make': 'Inny'}, 'a#1')
+    mine.discard(store, mine.forget())
+    assert active_order.load(store, 'a#1')['id'] == 99
+    other.discard(store, {**other.value})  # chosen again before the removal ran
+    assert active_order.load(store, 'a#1')['id'] == 99
+
+
+def test_an_old_connection_answering_late_keeps_the_new_choice(client):  # noqa: F811
+    enable(client)
+    connect_autologika(client)
+    state = {'reads': 0, 'done': False}
+
+    async def slow(request):
+        if request.url.path == '/api/order/1':
+            state['reads'] += 1
+            if state['reads'] == 1:
+                await asyncio.to_thread(change_address, client)
+                provider = ToolScript.instances[-1]
+                await provider.queue.put(('tool_call', 'parallel', 'znajdz_zlecenie', {'fraza': 'Fabia'}))
+                async with asyncio.timeout(5):
+                    while not state['done']:
+                        await asyncio.sleep(0.01)
+        return autologika_handler(request)
+
+    respond = ToolScript.send_tool_response
+
+    async def send_tool_response(self, responses):
+        if responses[0]['id'] == 'parallel':
+            state['done'] = True
+        else:
+            await respond(self, responses)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ToolScript, 'send_tool_response', send_tool_response)
+        client.app_ref.state.autologika_transport = httpx.MockTransport(slow)
+        provider, _ = talk(client, [('nr 1', 'szczegoly_zlecenia', {'id': 1}), SHOW])
+    late, shown = results(provider)
+    assert late == CHANGED and shown['aktualne']['id'] == 2

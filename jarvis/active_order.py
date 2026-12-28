@@ -88,9 +88,19 @@ class Pointer:
         return self.value if valid(self.value, source, now) else None
 
     def forget(self, turn=None):
+        """Returns the dropped order; the caller then removes the saved copy with ``discard``."""
         with self._lock:
-            if turn is None or turn == self.turn:
-                self.value, self.inherited = None, False
+            if turn is not None and turn != self.turn:
+                return None
+            dropped, self.value, self.inherited = self.value, None, False
+            return dropped
+
+    def discard(self, c, dropped):
+        """Remove the saved copy of a dropped order, so the next conversation does not start with it. Kept when this
+        conversation has chosen the same order again, or another conversation saved a different one."""
+        with self._lock:
+            if not (self.value and (self.value['id'], self.value['source']) == (dropped['id'], dropped['source'])):
+                clear(c, dropped)
 
     def remember(self, c, order, source, now=None, chosen=True, turn=None):
         """Point at an order just read from ``source`` (the caller has checked the connection is still the same).
