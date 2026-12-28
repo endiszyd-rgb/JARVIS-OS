@@ -1,3 +1,12 @@
+## Niewydane — podpisane potwierdzenie właściciela, część CL-106 (2026-12-28)
+
+- `jarvis/owner_proof.py`: wystawianie i wzorcowe sprawdzanie dowodu potwierdzenia według kontraktu GPT-103 (Ed25519, ważność do 60 s, związany z operacją, treścią, warsztatem, sesją i turą). `docs/contracts/owner-proof-vectors.json`: syntetyczne przykłady dla strony AutoLogiki.
+- **Niepodłączone do rozmowy ani do AutoLogiki.** Model nie ma narzędzia ani parametru na dowód.
+
+Wykonane kontrole: `tests/test_owner_proof.py` **34 PASS**, w tym zgodność podpisów z modułem `crypto` w Node. Pełny `pytest` uruchamia CI.
+
+Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie przed przejętym serwerem JARVIS. „Tak” głosem potwierdza wypowiedź, nie tożsamość. Brak jeszcze przechowywania klucza i parowania.
+
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
