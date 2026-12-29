@@ -124,6 +124,7 @@ function HeatingWorkspace({ credential, onUnauthorized, owner = true }: Props) {
       </div>
       {data.timer && <p className="gate-caption"><strong>Grzanie na czas do {time(data.timer.until)}</strong>, potem {data.timer.after_target === null ? 'wyłączenie' : 'z powrotem ' + degrees(data.timer.after_target)}.</p>}
       {data.next_schedule && <p className="gate-caption">Harmonogram: {data.next_schedule.day} {data.next_schedule.time} — {data.next_schedule.on ? 'grzanie do ' + degrees(data.next_schedule.target) : 'wyłączenie'}.</p>}
+      {data.next_schedule && <p className="gate-caption">Harmonogram: {data.next_schedule.day} {data.next_schedule.time} — {data.next_schedule.on ? 'grzanie do ' + degrees(data.next_schedule.target) : 'wyłączenie'}.</p>}
       {data.schedule.enabled && (data.paused_until
         ? <p className="gate-caption"><strong>Harmonogram nie grzeje do: {dayText(data.paused_until)}.</strong> Wyłączanie działa. {owner && <button type="button" className="button subtle" disabled={busy} onClick={() => { void pause(null) }}>Wznów teraz</button>}</p>
         : owner && <div className="heating-pause"><label className="heating-ramp">Wolne, grzej znów od

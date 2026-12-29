@@ -325,6 +325,38 @@ def test_an_unsure_command_keeps_its_end_and_a_refused_one_the_old_plan(client):
     assert day.heat(minutes=30).status_code == 503 and day.heat().status_code == 200
 
 
+def test_a_switch_off_lost_on_friday_is_settled_on_monday(client):
+    day = Day(client)
+    day.at(11, 10)
+    day.heat(target=22)
+    client.fake.down = True
+    day.at(11, 17)
+    assert day.at(14, 9) == [] and not any('pominięty' in m for m in day.messages())   # its state is not known yet
+    client.fake.down = False
+    assert day.at(14, 9, 1) == [WARM] and 'grzał dalej' in day.messages()[0] and day.at(14, 9, 2) == []   # by now heat is wanted
+    client.fake.down = True
+    day.at(14, 17)
+    client.fake.down = False
+    client.fake.state.update(armed=False, st=0)   # switched off on the burner itself
+    assert day.at(15, 9) == [] and any('06:30 pominięty' in m for m in day.messages())
+
+
+def test_an_unsure_switch_off_is_repeated(client):
+    day = Day(client)
+    day.at(12, 10)
+    day.heat(minutes=600)
+    monitor = client.app_ref.state.burner_monitor
+    def lost(request):
+        if request.method == 'POST':
+            raise httpx.WriteTimeout('x')
+        return client.fake(request)
+    monitor.transport = httpx.MockTransport(lost)
+    assert day.heat(on=False, target=None).status_code == 502
+    assert day.at(12, 10, 1) == [] and client.get('/api/v1/heating', headers=OWNER).json()['timer'] is None
+    monitor.transport = httpx.MockTransport(client.fake)
+    assert day.at(12, 10, 2) == [OFF] and 'ponowione' in day.messages()[0] and day.at(12, 20, 1) == []
+
+
 def test_a_pause_skips_starts_but_not_switching_off(client):
     day = Day(client)
     day.at(10, 6, 30)

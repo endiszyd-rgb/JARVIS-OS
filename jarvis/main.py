@@ -2242,7 +2242,7 @@ def create_app(db_path=None, api_key=None):
         if on and 'target' in sent: message=f"Ogrzewanie do {sent['target']:.1f} °C".replace('.',',')
         else: message='Ogrzewanie włączone' if on else 'Ogrzewanie wyłączone'
         if on and 'ramp' in sent: message+=f", dojście {sent['ramp']} min"
-        if plan.until is not None:
+        if plan.until:
             message+=f", do {datetime.fromtimestamp(plan.until,burner.TZ):%H:%M}, potem "+(f"z powrotem {plan.after_target:.1f} °C".replace('.',',') if plan.after_on else 'wyłączę')
         with db() as c:
             burner.add_event(c,'polecenie',message,source,now=burner_monitor.clock())

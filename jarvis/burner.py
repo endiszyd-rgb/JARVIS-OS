@@ -127,7 +127,7 @@ class Plan(BaseModel):
     """What JARVIS still has to do with the burner; survives a restart."""
     model_config = ConfigDict(extra='forbid')
     settled: float | None = None        # the schedule is done up to this moment
-    until: float | None = None          # heating for a while ends here…
+    until: float | None = None          # heating for a while ends here…; 0: a person switched off and it is not known to have worked
     after_on: bool = False              # …and then: off, or back to after_target
     after_target: float | None = None
     paused_until: float | None = None   # no scheduled start before this moment
@@ -442,7 +442,7 @@ class Monitor:
                 'last_seen': self.last_ok, 'error': self.last_error, 'state': self.state, 'alarms': alarms,
                 'summary': describe(self.state if not stale else None),
                 'next_schedule': next_entry(config, datetime.fromtimestamp(now, TZ), paused), 'paused_until': paused,
-                'timer': {'until': plan.until, 'after_target': plan.after_target if plan.after_on else None} if plan.until is not None else None}
+                'timer': {'until': plan.until, 'after_target': plan.after_target if plan.after_on else None} if plan.until else None}
 
     async def poll_once(self, config: BurnerConfig):
         now = self.clock()
@@ -509,8 +509,11 @@ class Monitor:
             try:
                 sent = await send_heat(config, on, target, ramp, self.transport)
             except HTTPException as exc:
-                if not getattr(exc, 'unsure', False):  # it may have arrived: then the end must stay written down
+                if not getattr(exc, 'unsure', False):
                     self._store(old)
+                elif not on:  # it may not have arrived: repeat until it did
+                    self._store(plan.model_copy(update={'until': 0.0}))
+                # otherwise it may have arrived, so the end of heating stays written down
                 raise
             return sent, plan
 
@@ -565,12 +568,20 @@ class Monitor:
             self._store(plan)
             self._tell('harmonogram', f'Harmonogram {entry.time} poczeka do końca grzania na czas', now)
             return True
+        if entry.on and late >= WINDOW and any(not e.on for _, e in due):  # an earlier "off" never got through
+            if not self.online(config, now):
+                return False  # only with its state known can it be told whether the burner still heats since then
+            if self.state['armed']:  # it does, and by now the schedule wants heat: correct it, nothing gets lit
+                return await self._send_entry(config, plan, now, moment, entry, ' (palnik grzał dalej, bo wcześniejsze wyłączenie nie doszło)')
         if entry.on and late >= WINDOW:  # nobody expects a burner to light up at some other hour
             plan.settled = moment
             self._store(plan)
             self._tell('blad', f'Harmonogram {entry.time} pominięty: nie udało się włączyć ogrzewania o tej porze', now)
             return False
-        audit = {'entry': entry.id, 'on': entry.on}
+        return await self._send_entry(config, plan, now, moment, entry, ' z opóźnieniem' if late >= WINDOW else '')
+
+    async def _send_entry(self, config, plan, now, moment, entry, remark):
+        audit, late = {'entry': entry.id, 'on': entry.on}, now - moment
         if not (not entry.on and late >= WINDOW and self.online(config, now) and not self.state['armed'] and not self.state['running']):
             try:
                 await send_heat(config, entry.on, entry.target if entry.on else None, entry.ramp, self.transport)
@@ -581,7 +592,7 @@ class Monitor:
                                now, {**audit, 'ok': False})
                 return True
             message = f'Harmonogram {entry.time}: ogrzewanie do {entry.target:.1f} °C'.replace('.', ',') if entry.on else f'Harmonogram {entry.time}: ogrzewanie wyłączone'
-            self._tell('harmonogram', message + (' z opóźnieniem' if late >= WINDOW else ''), now, {**audit, 'ok': True})
+            self._tell('harmonogram', message + remark, now, {**audit, 'ok': True})
         self._store(Plan(settled=moment, paused_until=plan.paused_until))
         return True
 
@@ -589,6 +600,8 @@ class Monitor:
         if plan.until is None or now < plan.until:
             return
         message = 'Koniec grzania na czas: ' + (f'z powrotem {plan.after_target:.1f} °C'.replace('.', ',') if plan.after_on else 'ogrzewanie wyłączone')
+        if plan.until == 0:
+            message = 'Ogrzewanie wyłączone (ponowione polecenie)'
         try:
             if plan.after_on:
                 state = await read_state(config, self.transport)
@@ -601,7 +614,7 @@ class Monitor:
         except HTTPException as exc:
             if plan.until != self.failed:
                 self.failed = plan.until
-                self._tell('blad', f'Koniec grzania na czas nie wykonany: {exc.detail}. Próbuję do skutku.', now)
+                self._tell('blad', f"{'Wyłączenie' if plan.until == 0 else 'Koniec grzania na czas'}: palnik nie przyjął polecenia. {exc.detail}. Próbuję do skutku.", now)
             return
         self._store(Plan(settled=plan.settled, paused_until=plan.paused_until))
         self._tell('harmonogram', message, now)

@@ -1,3 +1,14 @@
+## Niewydane — ogrzewanie: pewne wyłączanie, grzanie na czas, wolne, CL-302 (2026-12-29)
+
+- **Wyłączenie jest ponawiane do skutku**: z harmonogramu także po restarcie JARVIS-a, a ręczne wtedy, gdy nie wiadomo, czy doszło. Wcześniej jedno nieudane polecenie albo restart w tej chwili zostawiały palnik włączony, np. na cały weekend. Spóźnionego włączenia (ponad 3 minuty) JARVIS nadal nie nadrabia. Jeśli po takim nieudanym wyłączeniu palnik grzeje, a według harmonogramu trwa już czas grzania, JARVIS ustawia temperaturę z harmonogramu.
+- **Grzanie na czas** (15 minut–12 godzin): „grzej do 20 przez dwie godziny”. Potem wraca poprzednia temperatura albo ogrzewanie się wyłącza. Harmonogram w tym czasie czeka. Koniec jest zapisany przed wysłaniem polecenia, więc przetrwa restart. Palnika wyłączonego w międzyczasie na jego panelu JARVIS nie zapali.
+- **Wolne:** „nie grzej do poniedziałku” wstrzymuje włączanie z harmonogramu do 60 dni; wyłączanie działa dalej. Ustawia to właściciel w panelu albo głosem.
+- Ręczne polecenie zastępuje to, czego harmonogram jeszcze nie wykonał. Zmieniony harmonogram liczy się od chwili zapisu.
+
+Wykonane kontrole: `pytest -q` **1633 PASS / 77 skip** (`tests/test_heating.py`, 24), vitest 228, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu, z symulatorem palnika.
+
+Ograniczenia: NOT_RUN z prawdziwym palnikiem, Gemini i Siri. Koniec grzania na czas i harmonogram wykonuje JARVIS: przy wyłączonym Raspberry palnik trzyma ostatnią nastawę. Gdy wyłączenie nie doszło, a ktoś potem włączył grzanie na panelu palnika, JARVIS po odzyskaniu kontaktu je wyłączy.
+
 ## Niewydane — „sprawdziłem” dla niepewnych przyjęć, CL-104 (2026-12-29)
 
 - Gdy połączenie urwie się przy zapisie i AutoLogika nie odpowie, JARVIS nie przyjmuje następnych aut. Teraz właściciel może to sam rozstrzygnąć na Pulpicie albo w widoku Warsztat.
