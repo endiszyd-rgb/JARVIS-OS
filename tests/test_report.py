@@ -56,6 +56,22 @@ def test_nothing_is_sent_by_an_untrusted_clock(client):  # noqa: F811
     assert tick(client, at(11, 7, 31)) == []
 
 
+def test_a_report_that_could_not_be_stored_comes_with_the_next_check(client):  # noqa: F811
+    reporter = client.app.state.reporter
+    reporter.clock = at(10, 12).timestamp
+    setup(client)
+    store, sent = reporter.store, []
+    client.app.state.notifier.alarm = lambda *a, **k: sent.append(a)
+    def broken(*args):
+        raise OSError('disk full')
+    reporter.store = broken
+    with pytest.raises(OSError):
+        tick(client, at(11, 7, 31))
+    assert told(client) == [] and sent == []
+    reporter.store = store
+    assert len(tick(client, at(11, 7, 32))) == 1 and len(sent) == 1
+
+
 def test_a_missing_database_is_not_created_anew(client, tmp_path):  # noqa: F811
     for path in tmp_path.glob('s.db*'):
         path.unlink()

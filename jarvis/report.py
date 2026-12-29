@@ -162,10 +162,11 @@ def short(text):
 # --------------------------------------------------------------------------- runner
 
 class Reporter:
-    def __init__(self, c_factory, make, publish, clock=time.time, sleep=asyncio.sleep, clock_trusted=host.clock_trusted, available=lambda: True):
+    def __init__(self, c_factory, make, store, send, clock=time.time, sleep=asyncio.sleep, clock_trusted=host.clock_trusted, available=lambda: True):
         """``available()``: the database file is there; opening a missing one would create an empty database and hide the loss.
-        ``make(kind)`` → text; ``publish(kind, text)`` stores it and sends it to the phone, without waiting for the phone."""
-        self.db, self.make, self.publish = c_factory, make, publish
+        ``make(kind)`` → text; ``store(c, kind, text)`` saves it in the transaction that marks the day as done; ``send(kind, text)``
+        then passes it to the phone and does not wait for it."""
+        self.db, self.make, self.store, self.send = c_factory, make, store, send
         self.clock, self.sleep, self.clock_trusted, self.available, self.task = clock, sleep, clock_trusted, available, None
 
     async def tick(self):
@@ -183,9 +184,10 @@ class Reporter:
                     if kind not in due(load(c)[0], done(c), now):
                         return False  # switched off or already sent meanwhile
                     mark(c, kind, f'{now:%Y-%m-%d}')
+                    self.store(c, kind, text)
                     return True
             if await asyncio.to_thread(finish):
-                await self.publish(kind, text)
+                self.send(kind, text)
 
     async def loop(self):
         while True:

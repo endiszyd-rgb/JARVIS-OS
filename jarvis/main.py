@@ -2447,14 +2447,13 @@ def create_app(db_path=None, api_key=None):
             heat={'online':seen is not None,'on':bool(seen and (seen['armed'] or seen['running'])),'target':seen['target'] if seen else None}
         return report.evening(devices=states,heating=heat,gate=await gate_now('raport'),tasks=tasks_open,today=today,problems=problems)
 
-    async def publish_report(kind,text):
-        def store():
-            with db() as c:
-                c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
-        await run_in_threadpool(store)
+    def store_report(c,kind,text):
+        c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
+
+    def send_report(kind,text):
         notifier.alarm(report.TITLES[kind],report.short(text),tag='report',view='notifications')
 
-    reporter=report.Reporter(db,make_report,publish_report,available=dbfile.exists)
+    reporter=report.Reporter(db,make_report,store_report,send_report,available=dbfile.exists)
     app.state.reporter=reporter
 
     class ReportsUpdate(Strict):
