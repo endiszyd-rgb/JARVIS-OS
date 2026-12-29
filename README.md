@@ -5,9 +5,9 @@
 - „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
 - **Niepodłączone do rozmowy**: brak narzędzia dla modelu, ustawień, parowania i trwałego dziennika.
 
-Wykonane kontrole: `pytest -q` **1481 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (36) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
+Wykonane kontrole: `pytest -q` **1486 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (41) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 
-Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku potrzebne będzie ręczne „sprawdziłem”, którego jeszcze nie ma.
+Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku JARVIS blokuje kolejne przyjęcia, dopóki właściciel nie sprawdzi AutoLogiki. Przycisku „sprawdziłem” jeszcze nie ma.
 
 ## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
 

@@ -302,15 +302,18 @@ def test_an_open_order_of_the_same_car_is_shown():
     run(scenario())
 
 
-def test_a_changed_database_starts_the_lookup_again_but_keeps_the_dictation():
+def test_a_changed_database_during_the_save_blocks_until_it_is_checked():
     async def scenario():
         server = Workshop([JAN], [JEEP])
         talk = Talk(server)
         await talk.intake.update(SAID)
         server.generation = 'gen_next'
-        refused = await talk.yes()  # refused outright, so nothing is left hanging
-        assert refused['blad'] == bridge.MESSAGES['GENERATION_CHANGED'] and server.saved() == 0 and talk.intake.journal.open() == []
-        assert (await talk.intake.update())['etap'] == 'potwierdz' and (await talk.yes())['etap'] == 'zapisano'
+        assert (await talk.yes())['etap'] == 'nieznany_wynik' and server.saved() == 0
+        assert len(talk.intake.journal.open()) == 1 and (await talk.intake.update())['etap'] == 'nieznany_wynik'
+        later = Talk(server, talk.intake.journal)  # also after a restart, until the owner has checked
+        assert (await later.intake.update(SAID))['etap'] == 'nieznany_wynik'
+        talk.intake.journal.remove(talk.intake.question)
+        assert (await later.intake.update(SAID))['etap'] == 'potwierdz' and (await later.yes())['etap'] == 'zapisano'
     run(scenario())
 
 
@@ -472,4 +475,26 @@ def test_a_preview_that_expires_during_the_lookup_of_another_intake_is_not_signe
             return 200, {'state': 'EXPIRED', 'operation_id': '33333333-3333-4333-8333-333333333333'}
         server.hooks['/operations/{operation_id}'] = slow
         assert (await talk.yes())['wymaga_potwierdzenia'] is True and talk.intake.question != old and talk.signed == []
+    run(scenario())
+
+
+@pytest.mark.parametrize('error', ['GENERATION_CHANGED', 'RECOVERY_REQUIRED'])
+def test_a_refusal_about_the_database_with_a_failed_lookup_stays_open(error):
+    async def scenario():
+        server = Workshop([JAN], [JEEP])
+        talk = Talk(server)
+        await talk.intake.update(SAID)
+        server.hooks['/intake/commit'] = lambda r, b: server.error(409, error)
+        server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+        assert (await talk.yes())['zapisano_w_autologice'] is None and len(talk.intake.journal.open()) == 1
+    run(scenario())
+
+
+@pytest.mark.parametrize('path, rows, stage', [('/vehicles/search', [], 'auto'), ('/vehicles/search', [JEEP], 'auto'), ('/customers/search', [], 'klient')])
+def test_a_cut_list_is_never_taken_as_the_whole_answer(path, rows, stage):
+    async def scenario():
+        server = Workshop([JAN])
+        server.hooks[path] = lambda r, b: (200, {'matches': rows, 'truncated': True})
+        asked = await Talk(server).intake.update(SAID)
+        assert asked['etap'] == stage and 'tylko część' in asked['pytanie'] and not server.sent('/intake/preview')
     run(scenario())
