@@ -40,6 +40,16 @@ Wykonane kontrole: `tests/test_owner_proof.py` **36 PASS**, w tym zgodność pod
 
 Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie przed przejętym serwerem JARVIS. „Tak” głosem potwierdza wypowiedź, nie tożsamość. Brak jeszcze przechowywania klucza i parowania.
 
+## Niewydane — szkic przyjęcia auta, część CL-104 (2026-12-28)
+
+- `jarvis/intake_draft.py`: dane przyjęcia zbierane w kilku wypowiedziach (klient, telefon, auto, rejestracja lub VIN, przebieg, usterka, termin). Każde pole jest sprawdzane, a odrzucona poprawka kasuje starą wartość, bo właściciel właśnie uznał ją za błędną.
+- Każda poprawka zmienia odcisk szkicu, więc potwierdzenie starszej wersji nie zadziała. Niedokończony szkic przejmuje dokładnie jedna późniejsza rozmowa tego samego konta, przez 2 godziny; poprzednia nie może go już zmienić ani odłożyć drugi raz. Godzina, która przy zmianie czasu wypada dwa razy, jest odrzucana.
+- **Narzędzie nie jest jeszcze dostępne w rozmowie.** Zapis wymaga kontraktu Bridge 2.0 (GPT-103) i potwierdzeń (CL-106).
+
+Wykonane kontrole: `pytest -q` **1208 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 40). Panel bez zmian, nie testowany ponownie.
+
+Ograniczenia: szkice są tylko w pamięci, znikają po restarcie i same po 2 godzinach. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
+
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
