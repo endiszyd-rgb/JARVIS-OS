@@ -1,3 +1,15 @@
+## Niewydane — Raspberry Pi bez opieki, CL-306 (2026-12-29)
+
+- **Po zaniku prądu:** Raspberry nie ma własnego zegara, więc harmonogram ogrzewania czeka, aż zegar ustawi się z sieci. Bez sieci harmonogram nie ruszy; ogrzewanie włączysz ręcznie.
+- **Uszkodzona baza:** przed startem JARVIS sprawdza bazę i w razie prawdziwego uszkodzenia przywraca najnowszą dobrą kopię. Uszkodzony plik zostaje w folderze kopii, a właściciel dostaje powiadomienie. Bez dobrej kopii niczego nie zmienia.
+- **Zawieszenie:** gdy program nie odpowiada przez 3 minuty, systemd uruchamia go ponownie. Po powrocie do starszej wersji ten nadzór się nie włącza.
+- **Nieudane starty:** JARVIS próbuje co 10 s bez końca. Wcześniej poddawał się po 10 próbach.
+- **System → Komputer JARVIS-a** i „Jarvis, stan systemu”: wolne miejsce, temperatura, za niskie napięcie zasilacza, zegar i ostatnia nocna kopia.
+
+Wykonane kontrole: `pytest -q` **1588 PASS / 78 skip** (`tests/test_host.py`, 20), vitest 219, typecheck i build PASS. Pełna próba na arm64 z systemd (zawieszenie, uszkodzona baza) jest w `scripts/rpi_ci_check.sh` i uruchamia ją GitHub.
+
+Ograniczenia: NOT_RUN na fizycznym Raspberry Pi. Przywrócona kopia jest z ostatniej nocy, więc późniejsze zadania i notatki przepadają. Kopie leżą na tej samej karcie: gdy karta padnie, padną razem z nią.
+
 ## Niewydane — światła, gniazdka i komputery, CL-304 (2026-12-29)
 
 - Ustawienia → Urządzenia: właściciel dodaje światła, gniazdka, komputery i inne włączniki po nazwie. Połączenia: Setti/Tuya w sieci lokalnej (z wyszukiwaniem i pobraniem klucza), adres HTTP (Shelly, Tasmota, ESP32) i Home Assistant. Przyciski są na Pulpicie i w widoku Warsztat.

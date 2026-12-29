@@ -210,6 +210,24 @@ def test_schedule_in_the_monitor_sends_the_command(client):
     assert overview['events'][0]['message'] == 'Harmonogram 06:30: ogrzewanie do 18,5 °C' and overview['schedule']['entries'][0]['id'] == 'rano'
 
 
+def test_schedule_waits_for_the_right_time_after_a_power_cut(client, monkeypatch):
+    connect(client, schedule_enabled=True, schedule=[{'id': 'rano', 'days': ['pn'], 'time': '06:30', 'target': 18.5}])
+    monitor, trusted = client.app_ref.state.burner_monitor, [False]
+    monitor.clock = lambda: datetime(2026, 12, 7, 6, 30, 20, tzinfo=burner.TZ).timestamp()
+    monitor.clock_trusted = lambda: trusted[0]
+    config = client.app_ref.state.burner_config()
+    messages = lambda: [e['message'] for e in client.get('/api/v1/heating', headers=OWNER).json()['events']]  # noqa: E731
+    client.portal.call(monitor.run_schedule, config)
+    assert client.fake.commands == [] and messages() == []      # a normal start: nothing to tell yet
+    monkeypatch.setattr(burner, 'CLOCK_PATIENCE', -1)
+    client.portal.call(monitor.run_schedule, config)
+    client.portal.call(monitor.run_schedule, config)
+    assert client.fake.commands == [] and len(messages()) == 1 and 'zegar' in messages()[0]
+    trusted[0] = True
+    client.portal.call(monitor.run_schedule, config)
+    assert client.fake.commands == [{'on': True, 'target': 18.5}]
+
+
 def test_operator_can_heat_but_not_configure(client):
     connect(client)
     assert client.post('/api/v1/security/users', headers=OWNER, json={'username': 'mechanik', 'password': 'Mechanik-haslo-123!', 'role': 'operator'}).status_code == 201

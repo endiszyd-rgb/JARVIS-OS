@@ -28,6 +28,8 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import host
+
 SECRET_MASK = '••••••••'
 TZ = ZoneInfo('Europe/Warsaw')
 TARGET_MIN, TARGET_MAX = 5.0, 28.0      # firmware limits for the workshop air setpoint
@@ -35,6 +37,7 @@ MISSING = -999                          # firmware sends -999 for a missing/brok
 HISTORY_EVERY = 60                      # seconds between stored history points
 HISTORY_DAYS = 30
 EVENTS_KEEP = 500
+CLOCK_PATIENCE = 120                    # every start waits a moment for the network time; longer is worth telling
 DAYS = ('pn', 'wt', 'sr', 'cz', 'pt', 'so', 'nd')
 DAY_NAMES = {'pn': 'poniedziałek', 'wt': 'wtorek', 'sr': 'środa', 'cz': 'czwartek', 'pt': 'piątek', 'so': 'sobota', 'nd': 'niedziela'}
 # firmware state numbers (STATE_NAMES in main.cpp); the burner's own stName wins when present
@@ -373,11 +376,14 @@ class Monitor:
     The burner works on its own: JARVIS being down or slow never stops heating or its safety logic.
     """
 
-    def __init__(self, c_factory, audit, transport=None, clock=time.time, sleep=asyncio.sleep):
+    def __init__(self, c_factory, audit, transport=None, clock=time.time, sleep=asyncio.sleep, clock_trusted=host.clock_trusted):
         self.db = c_factory
         self.audit = audit
         self.transport = transport
         self.clock = clock
+        self.clock_trusted = clock_trusted
+        self.clock_told = False
+        self.clock_waiting = None  # since when, by a clock that never jumps
         self.sleep = sleep
         self.state = None
         self.last_ok = None
@@ -429,6 +435,18 @@ class Monitor:
         return state
 
     async def run_schedule(self, config: BurnerConfig):
+        if not self.clock_trusted():  # after a power cut the hour may be wrong by days: do not light a burner by it
+            self.clock_waiting = self.clock_waiting or time.monotonic()
+            if config.schedule_enabled and config.schedule and not self.clock_told and time.monotonic() - self.clock_waiting > CLOCK_PATIENCE:
+                self.clock_told = True
+                with self.db() as c:
+                    add_event(c, 'zegar', 'Harmonogram czeka: zegar JARVIS-a nie jest jeszcze ustawiony z sieci', 'harmonogram')
+            return
+        self.clock_waiting = None
+        if self.clock_told:
+            self.clock_told = False
+            with self.db() as c:
+                add_event(c, 'zegar', 'Zegar ustawiony, harmonogram działa', 'harmonogram')
         now = datetime.fromtimestamp(self.clock(), TZ)
         for key, entry in due_entries(config, now, self.applied):
             self.applied.add(key)

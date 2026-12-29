@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -188,8 +188,17 @@ def create_app(db_path=None, api_key=None):
         heating=getattr(app.state,'burner_monitor',None)
         if heating is not None and getattr(app.state,'burner_autostart',True):
             heating.start(app.state.burner_config)
+        def told():
+            message=host.restored_message(dbfile)
+            if message:
+                with db() as c:
+                    c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),message,time.time())); audit(c,'database.restored',{})
+                host.restored_told(dbfile)
+        await asyncio.to_thread(told)
+        alive=asyncio.create_task(host.watchdog())
         try:yield
         finally:
+            alive.cancel()
             if heating is not None: await heating.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
@@ -392,6 +401,10 @@ def create_app(db_path=None, api_key=None):
     def status():
         with db() as c:
             return {'mode': 'demo_with_optional_readonly', 'settings': settings(c), 'counts': {t: c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in ['plugins', 'memory', 'audit', 'proposals', 'automations', 'notifications']}, 'live_devices': gate_live(c), 'autologika_audit': AUDITED_COMMIT, 'models': ['demo', 'ollama', 'openai']}
+
+    @api.get('/system/host', dependencies=[Depends(auth)])
+    def system_host():
+        return host.report(dbfile.parent)
 
     @api.get('/autologika/capabilities', dependencies=[Depends(require('workshop:read'))])
     def read_autologika_capabilities():
@@ -1754,6 +1767,8 @@ def create_app(db_path=None, api_key=None):
                    'wyszukiwanie_w_internecie':answer_config.provider if answer_config.enabled and answer_config.key() else 'nieskonfigurowane',
                    'pamiec':f'{notes} notatek, {open_tasks} otwartych zadań, zapis rozmów '+('włączony' if live_config.remember_calls else 'wyłączony'),
                    'rozmowy_na_zywo':len(live_sessions)}
+            problems=(await run_in_threadpool(host.report,dbfile.parent))['problems']
+            if problems: state['komputer_jarvisa']=problems
             heating=burner_config()
             state['ogrzewanie']=burner_monitor.snapshot(heating)['summary'] if heating.enabled and not heating.ready() else 'palnik niepodłączony'
             if camera_config.enabled and camera_config.mode=='builtin':

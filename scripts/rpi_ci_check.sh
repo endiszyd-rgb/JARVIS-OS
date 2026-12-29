@@ -27,7 +27,7 @@ ss -ltnp | grep ":$PORT " | grep -q '127.0.0.1'
 
 step "2. Restart po awarii (kill -9)"
 pid=$(systemctl show -p MainPID --value jarvis)
-kill -9 "$pid"; sleep 7
+kill -9 "$pid"; sleep 12
 ready
 [ "$(systemctl show -p MainPID --value jarvis)" != "$pid" ]
 
@@ -36,6 +36,28 @@ systemctl start jarvis-backup.service
 ls -la /var/lib/jarvis/backups
 ls /var/lib/jarvis/backups/nightly-*.sqlite3 >/dev/null
 [ "$(sqlite3 "$(ls -1t /var/lib/jarvis/backups/nightly-*.sqlite3 | head -1)" 'PRAGMA integrity_check;')" = ok ]
+
+step "3a. Zawieszony program"
+mkdir -p /run/systemd/system/jarvis.service.d
+printf '[Service]\nEnvironment=JARVIS_WATCHDOG_SECONDS=30\n' > /run/systemd/system/jarvis.service.d/ci.conf
+systemctl daemon-reload; systemctl restart jarvis; ready
+pid=$(systemctl show -p MainPID --value jarvis)
+sleep 45
+[ "$(systemctl show -p MainPID --value jarvis)" = "$pid" ]   # it reports that it answers
+kill -STOP "$pid"; sleep 80   # 30 s without an answer, 20 s to stop, 10 s pause, start
+[ "$(systemctl show -p MainPID --value jarvis)" != "$pid" ]
+ready
+rm -r /run/systemd/system/jarvis.service.d; systemctl daemon-reload; systemctl restart jarvis; ready
+
+step "3b. Baza uszkodzona po zaniku prądu"
+systemctl stop jarvis
+rm -f /var/lib/jarvis/jarvis.db-wal /var/lib/jarvis/jarvis.db-shm
+dd if=/dev/urandom of=/var/lib/jarvis/jarvis.db bs=1024 seek=4 count=40 conv=notrunc status=none
+systemctl start jarvis; ready
+[ "$(sqlite3 /var/lib/jarvis/jarvis.db 'PRAGMA integrity_check;' | head -1)" = ok ]
+curl -fsS -H "X-Jarvis-Key: $key" "http://127.0.0.1:$PORT/api/v1/tasks" | grep -q 'CI: zadanie sprzed aktualizacji'
+curl -fsS -H "X-Jarvis-Key: $key" "http://127.0.0.1:$PORT/api/v1/notifications" | grep -q 'uszkodzona'
+ls /var/lib/jarvis/backups/uszkodzona-*.sqlite3 >/dev/null
 
 step "4. Przeniesienie bazy i .env z komputera"
 sqlite3 /var/lib/jarvis/jarvis.db ".backup '/tmp/windows.db'"
@@ -66,7 +88,7 @@ python3 - "$REPORT" "$health" <<'EOF'
 import json, platform, sys
 json.dump({'ok': True, 'machine': platform.machine(), 'health': json.loads(sys.argv[2]),
            'checks': ['install', 'systemd enabled+active', 'runs as jarvis on 127.0.0.1', 'panel 200', 'go2rtc starts',
-                      'restart after kill -9', 'nightly backup', 'db+env import', 'bad db rejected', 'update', 'rollback']},
+                      'restart after kill -9', 'nightly backup', 'watchdog restarts a hung program', 'damaged database restored', 'db+env import', 'bad db rejected', 'update', 'rollback']},
           open(sys.argv[1], 'w'), indent=1)
 EOF
 cat "$REPORT"
