@@ -252,8 +252,10 @@ def test_an_unknown_result_blocks_the_next_intake_until_it_is_known():
         assert (await later.intake.update({'klient': 'Adam Kowalski'}))['etap'] == 'nieznany_wynik' and not later.intake.draft.fields
         assert (await later.intake.cancel())['etap'] == 'nieznany_wynik'
         del server.hooks['/operations/{operation_id}']
-        assert (await later.intake.update({'klient': 'Adam Kowalski'}))['etap'] == 'zapisano'
-        assert journal.open() == [] and (await later.intake.update({'klient': 'Adam Kowalski'}))['etap'] == 'dane'
+        answer = await later.intake.update({'klient': 'Adam Kowalski'})
+        assert answer['etap'] == 'dane' and answer['dane'] == {'klient': 'Adam Kowalski'} and journal.open() == []
+        assert [row['etap'] for row in answer['poprzednie_przyjecia']] == ['zapisano']
+        assert 'poprzednie_przyjecia' not in await later.intake.update({'marka': 'Audi'})  # said once
     run(scenario())
 
 
@@ -332,6 +334,7 @@ def test_an_interrupted_caller_does_not_stop_the_saving():
             await call
         after = await talk.intake.update({'klient': 'Adam Kowalski'})
         assert server.saved() == 1 and talk.intake.journal.open() == [] and after['etap'] == 'dane'
+        assert [row['etap'] for row in after['poprzednie_przyjecia']] == ['zapisano']  # the owner still hears about it
     run(scenario())
 
 
@@ -347,4 +350,65 @@ def test_nothing_is_sent_when_the_journal_cannot_be_written():
         with pytest.raises(OSError):
             await talk.yes()
         assert server.sent('/intake/commit') == [] and server.saved() == 0
+    run(scenario())
+
+
+def test_a_list_made_for_the_old_plate_cannot_bring_the_old_car_back():
+    async def scenario():
+        server = Workshop([JAN], [{**JEEP, 'make': 'BMW'}])
+        talk = Talk(server)
+        said = {**SAID, 'telefon': '600100200'}
+        old = (await talk.intake.update(said))['do_wyboru']
+        asked = await talk.intake.update({'rejestracja': 'PO9999B'})
+        assert asked['etap'] == 'potwierdz' and server.sent('/intake/preview')[-1]['vehicle']['mode'] == 'new'
+        assert (await talk.intake.update(choice=next(iter(old))))['etap'] == 'wybor' and len(server.sent('/intake/preview')) == 1
+        talk = Talk(server)
+        old = (await talk.intake.update(said))['do_wyboru']
+        assert (await talk.intake.update({'rejestracja': 'PO9999B', 'przebieg': 'dużo'}, choice=next(iter(old))))['etap'] == 'wybor'
+        assert talk.intake.vehicle is None
+    run(scenario())
+
+
+OTHER = {**SAID, 'klient': 'Ewa Nowak', 'marka': 'Audi', 'rejestracja': 'PO5555C', 'termin_diagnostyki': '2027-01-05 12:00'}
+
+
+@pytest.mark.parametrize('saved', [True, False])
+def test_two_open_conversations_do_not_save_past_an_unknown_result(saved):
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), intake_flow.Journal()
+        one, two = Talk(server, journal), Talk(server, journal)
+        await one.intake.update(SAID)
+        await two.intake.update(OTHER)
+        lost(server, saved=saved)
+        server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+        assert (await one.yes())['etap'] == 'nieznany_wynik'
+        del server.hooks['/intake/commit']
+        assert (await two.yes())['etap'] == 'nieznany_wynik' and two.signed == [] and server.saved() == saved
+        del server.hooks['/operations/{operation_id}']
+        answer = await two.yes()
+        if saved:  # settled: his "tak" goes through and the other result is told as well
+            assert answer['etap'] == 'zapisano' and len(answer['poprzednie_przyjecia']) == 1 and server.saved() == 2
+        else:
+            assert answer['etap'] == 'nieznany_wynik' and server.saved() == 0
+            assert (await one.yes())['etap'] == 'zapisano' and (await two.yes())['etap'] == 'zapisano'
+    run(scenario())
+
+
+def test_nothing_is_sent_while_another_intake_is_on_its_way():
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), intake_flow.Journal()
+        one, two = Talk(server, journal), Talk(server, journal)
+        await one.intake.update(SAID)
+        await two.intake.update(OTHER)
+        go, commit = asyncio.Event(), one.intake.client.commit
+
+        async def slow(*args):
+            await go.wait()
+            return await commit(*args)
+        one.intake.client.commit = slow
+        first = asyncio.create_task(one.yes())
+        await asyncio.sleep(0.01)
+        assert (await two.yes())['etap'] == 'nieznany_wynik' and two.signed == []
+        go.set()
+        assert (await first)['etap'] == 'zapisano' and (await two.yes())['etap'] == 'zapisano' and server.saved() == 2
     run(scenario())

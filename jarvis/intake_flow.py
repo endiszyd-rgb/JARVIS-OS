@@ -85,12 +85,15 @@ class Intake:
         self.bay = None                       # name asked for by the owner
         self.options, self.counter = {}, 0
         self.preview = None
-        self.preview_revision = None
+        self.earlier = []                     # saved intakes the owner has not been told about yet
 
     # ------------------------------------------------------------------ what the model may call
 
     async def update(self, changes=None, *, choice=None, bay=None):
         """Apply dictated data or a choice, then look things up and return the next question or the summary to read."""
+        return self._with_earlier(await self._update(changes, choice, bay))
+
+    async def _update(self, changes, choice, bay):
         async with self.lock:
             blocked = await self._unsettled()
             if blocked:
@@ -102,6 +105,8 @@ class Intake:
                 self.vehicle = self.customer = None
             if changed & {'klient', 'telefon'}:
                 self.customer = None
+            if changed & {'rejestracja', 'vin', 'marka', 'model', 'klient', 'telefon'}:
+                self.options = {}  # the list answered a question about the old data
             if bay is not None:
                 self.bay = bay.strip() or None
             if changed or bay is not None or choice is not None:
@@ -121,10 +126,9 @@ class Intake:
     async def cancel(self):
         async with self.lock:
             blocked = await self._unsettled()
-            if blocked:
-                return blocked
-            self._reset()
-            return {'etap': 'odwolane', 'zapisano_w_autologice': False}
+            if not blocked:
+                self._reset()
+        return self._with_earlier(blocked or {'etap': 'odwolane', 'zapisano_w_autologice': False})
 
     # ------------------------------------------------------------------ what only the conversation code may call
 
@@ -135,7 +139,12 @@ class Intake:
 
     async def confirm(self, question, turn_id, channel):
         """The owner said "tak" to ``question``. A lost connection or a timeout of the caller does not stop the work half-way."""
-        return await asyncio.shield(asyncio.ensure_future(self._confirm(question, turn_id, channel)))
+        work = asyncio.ensure_future(self._confirm(question, turn_id, channel))
+        try:
+            return self._with_earlier(await asyncio.shield(work))
+        except asyncio.CancelledError:
+            work.add_done_callback(self._unheard)
+            raise
 
     # ------------------------------------------------------------------ inside
 
@@ -147,6 +156,15 @@ class Intake:
     def _reply(self, stage, text, **more):
         return {'etap': stage, 'pytanie': text, 'dane': dict(self.draft.fields), 'zapisano_w_autologice': False, **more}
 
+    def _unheard(self, work):
+        """Saved after the caller had stopped waiting: told with the next answer."""
+        if not work.cancelled() and work.exception() is None and work.result()['zapisano_w_autologice']:
+            self.earlier.append(work.result())
+
+    def _with_earlier(self, result):
+        earlier, self.earlier = self.earlier, []
+        return {**result, **({'poprzednie_przyjecia': earlier} if earlier else {})}
+
     def _options(self, kind, rows, label, *, new=None):
         self.options = {}
         for row in rows[:MAX_OPTIONS]:
@@ -157,12 +175,19 @@ class Intake:
             self.options[str(self.counter)] = (kind, NEW, new)
         return {key: text for key, (_, _, text) in self.options.items()}
 
-    async def _unsettled(self):
-        """An operation whose fate is unknown blocks everything else: a second intake could be a duplicate."""
+    async def _unsettled(self, skip=None):
+        """An operation whose fate is unknown blocks everything else, also in other conversations: a second intake could be
+        a duplicate. One of another conversation that was saved is reported next to the answer, not instead of it."""
         for sent in self.journal.open():
+            if sent.operation_id == skip:
+                continue
             outcome = await self.client.resolve(sent)
             if outcome.state == 'saved':
-                return self._saved(outcome.receipt)
+                own, result = self.question == sent.operation_id, self._saved(outcome.receipt)
+                if own:
+                    return result
+                self.earlier.append(result)
+                continue
             if outcome.state == 'expired':
                 self.journal.remove(sent.operation_id)
                 if self.question == sent.operation_id:
@@ -170,12 +195,17 @@ class Intake:
                 continue
             if outcome.state == 'not_saved' and self.question == sent.operation_id and self._left() > MIN_LEFT_SECONDS:
                 return self._reply('potwierdz', 'Poprzednia próba jeszcze się nie zapisała. ' + bridge.spoken(self.preview.display), wymaga_potwierdzenia=True)
-            text = ('Poprzednie przyjęcie na razie się nie zapisało, ale mogło jeszcze nie dotrzeć. Spróbuj za kilka minut.' if outcome.state == 'not_saved'
-                    else 'Nie wiadomo, czy poprzednie przyjęcie się zapisało. Sprawdź w AutoLogice, zanim dodasz następne.')
-            return {'etap': 'nieznany_wynik', 'blad': text, 'zapisano_w_autologice': None}
+            return self._waiting(outcome.state)
         return None
 
+    @staticmethod
+    def _waiting(state):
+        text = ('Poprzednie przyjęcie na razie się nie zapisało, ale mogło jeszcze nie dotrzeć. Spróbuj za kilka minut.' if state == 'not_saved'
+                else 'Nie wiadomo, czy poprzednie przyjęcie się zapisało. Sprawdź w AutoLogice, zanim dodasz następne.')
+        return {'etap': 'nieznany_wynik', 'blad': text, 'zapisano_w_autologice': None}
+
     async def _next(self):
+        self.options = {}  # a list is valid only for the answer that showed it
         try:
             await self._look_up()
         except Question as q:
@@ -323,6 +353,11 @@ class Intake:
             if self._left() <= MIN_LEFT_SECONDS:
                 self.preview = None
                 return await self._unsettled() or await self._next()  # asks again, about a fresh preview
+            blocked = await self._unsettled(skip=preview.operation_id)
+            if blocked:
+                return blocked
+            if any(row.operation_id != preview.operation_id for row in self.journal.open()):
+                return self._waiting('not_saved')  # another conversation has just sent its own; no await from here to add()
             sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
             earlier = any(row.operation_id == sent.operation_id for row in self.journal.open())
             proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
