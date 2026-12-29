@@ -122,6 +122,23 @@ def test_an_unfinished_intake_is_offered_once_and_resumed():
     run(scenario())
 
 
+def test_the_chosen_bay_is_resumed_with_its_own_intake():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        first = pair(server, parking)
+        await first.intake.update(HALF, bay='Stanowisko 2')
+        await first.intake.close()
+        second = pair(server, parking)
+        await second.intake.update({'klient': 'Ewa Nowak'})
+        await second.intake.resume('1')
+        assert (await second.intake.update({k: SAID[k] for k in ('usterka', 'termin_diagnostyki')}))['etap'] == 'potwierdz'
+        assert server.sent('/intake/preview')[-1]['diagnostic_slot']['bay_ref'] == 'bay_2'
+        await second.intake.cancel()
+        assert (await second.intake.update(SAID))['etap'] == 'potwierdz'
+        assert server.sent('/intake/preview')[-1]['diagnostic_slot']['bay_ref'] == 'bay_1'
+    run(scenario())
+
+
 def test_a_sent_intake_is_not_parked():
     async def scenario():
         server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()

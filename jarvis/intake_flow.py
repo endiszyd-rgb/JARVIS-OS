@@ -82,7 +82,6 @@ class Intake:
         self.journal = journal if journal is not None else Journal()
         self.lock = asyncio.Lock()
         self.customer = self.vehicle = None   # candidate from the database, NEW, or None: not settled
-        self.bay = None                       # name asked for by the owner
         self.options, self.counter = {}, 0
         self.parking = self.owner = None      # where an unfinished intake waits for the next conversation
         self.saving, self.closed = set(), False
@@ -150,7 +149,7 @@ class Intake:
             if changed & {'rejestracja', 'vin', 'marka', 'model', 'klient', 'telefon'}:
                 self.options = {}  # the list answered a question about the old data
             if bay is not None:
-                self.bay = bay.strip() or None
+                self.draft.bay = bay.strip() or None
             if changed or bay is not None or choice is not None:
                 self.preview = None
             refused = {k: v for k, v in result.items() if v and k == 'odrzucono'}
@@ -205,7 +204,7 @@ class Intake:
 
     def _reset(self):
         self.draft = Draft()
-        self.customer = self.vehicle = self.bay = self.preview = self.mine = None
+        self.customer = self.vehicle = self.preview = self.mine = None
         self.options = {}
 
     def _reply(self, stage, text, **more):
@@ -393,8 +392,8 @@ class Intake:
         bays = [row for row in await self.client.resources() if row.type == 'BAY']
         if not bays:
             raise Question('stanowisko', 'W AutoLogice nie ma czynnego stanowiska. Dodaj je tam i spróbuj ponownie.')
-        if self.bay:
-            named = [row for row in bays if _fold(row.label) == _fold(self.bay)] or [row for row in bays if _fold(self.bay) and _fold(self.bay) in _fold(row.label)]
+        if self.draft.bay:
+            named = [row for row in bays if _fold(row.label) == _fold(self.draft.bay)] or [row for row in bays if _fold(self.draft.bay) and _fold(self.draft.bay) in _fold(row.label)]
             if len(named) != 1:
                 raise Question('stanowisko', 'Które stanowisko? Są: ' + ', '.join(row.label for row in (named or bays)[:MAX_BAYS]) + '.')
             bays = named
@@ -406,7 +405,7 @@ class Intake:
                 return slot
             codes |= {conflict.code for conflict in result.conflicts}
         why = 'jest poza godzinami pracy' if codes == {'OUTSIDE_CALENDAR'} else 'jest zajęty'
-        raise Question('termin', f'Termin {start:%d.%m} o {start:%H:%M} {why}' + (f' na stanowisku {bays[0].label}' if self.bay else '') + '. Podaj inny.')
+        raise Question('termin', f'Termin {start:%d.%m} o {start:%H:%M} {why}' + (f' na stanowisku {bays[0].label}' if self.draft.bay else '') + '. Podaj inny.')
 
     def _left(self):
         """Seconds in which the preview is valid by both clocks: AutoLogika's, which forgets it, and ours, which signs."""

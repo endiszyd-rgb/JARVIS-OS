@@ -104,6 +104,7 @@ class Draft:
     def __init__(self):
         self.id = str(uuid.uuid4())
         self.fields = {}
+        self.bay = None  # the bay the owner asked for by name; found in AutoLogika only later
         self.revision = 0
         self.touched = time.monotonic()
         self.moved = False  # parked: this object is dead, only the parked copy lives on
@@ -195,6 +196,7 @@ class Parking:
                 return False
             kept = Draft()
             kept.id, kept.fields, kept.revision, kept.touched = draft.id, dict(draft.fields), draft.revision, draft.touched
+            kept.bay = draft.bay
             draft.moved = True
             others = [row for row in self._fresh(owner) if row[1].id != draft.id]
             self.drafts[owner] = (others + [(self.clock(), kept)])[-MAX_PARKED:]
