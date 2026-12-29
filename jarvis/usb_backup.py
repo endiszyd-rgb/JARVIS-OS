@@ -103,7 +103,7 @@ def _put(source, target):
     """Whole file or nothing under its name."""
     part = target.with_name(target.name + '.part')
     part.unlink(missing_ok=True)
-    with open(source, 'rb') as src, open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as dst:
+    with open(source, 'rb') as src, open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600), 'wb') as dst:
         shutil.copyfileobj(src, dst, 1024 * 1024)
         dst.flush()
         os.fsync(dst.fileno())
@@ -161,7 +161,7 @@ def fresh_copy(data, target, user='jarvis'):
 
 def approved(data):
     try:
-        with open(os.open(data / APPROVED, os.O_RDONLY | os.O_NONBLOCK), encoding='ascii') as f:
+        with open(os.open(data / APPROVED, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0)), encoding='ascii') as f:
             text = f.read(100).strip()
         return text if ID.fullmatch(text) else None
     except (OSError, ValueError):
