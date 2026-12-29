@@ -109,6 +109,9 @@ CATALOG = (
                     'ustawione przez właściciela. NIE rusza bramy; do samej bramy służy narzędzie brama. Powiedz zawsze wszystko z nie_wykonano i brama. '
                     'Gdy brama nie jest zamknięta, zapytaj, czy ją zamknąć.',
      'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['otworz', 'zamknij']}}, 'required': ['akcja']}},
+    {'name': 'raport', 'level': READ,
+     'description': 'Raport poranny (co czeka na dziś) albo wieczorny (co zostało włączone lub otwarte). Tylko odczyt. Powiedz wszystko, czego JARVIS nie wie.',
+     'parameters': {'type': 'OBJECT', 'properties': {'ktory': {'type': 'STRING', 'enum': ['poranny', 'wieczorny']}}, 'required': ['ktory']}},
     {'name': 'naucz_sie', 'level': NOTE, 'about': 'zasady',
      'description': 'Zapisuje zasadę zachowania podaną przez właściciela („od teraz…”, „zawsze…”). Obowiązuje od razu i w kolejnych rozmowach.',
      'parameters': {'type': 'OBJECT', 'properties': {'zasada': {'type': 'STRING', 'description': 'Jedno zdanie w trybie polecenia dla JARVIS-a'}},

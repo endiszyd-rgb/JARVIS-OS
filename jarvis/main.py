@@ -30,7 +30,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, active_order, intake_draft, intake_journal, switches, host, db_check
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, active_order, intake_draft, intake_journal, switches, host, db_check
 from .body_limit import BodyLimit
 from . import push
 from .runtime_config import RuntimeConfig, readiness
@@ -204,9 +204,11 @@ def create_app(db_path=None, api_key=None):
                 host.restored_told(dbfile)
         await asyncio.to_thread(told)
         alive=asyncio.create_task(host.watchdog())
+        app.state.reporter.start()
         try:yield
         finally:
             alive.cancel()
+            await app.state.reporter.stop()
             if heating is not None: await heating.stop()
             await app.state.notifier.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
@@ -1927,11 +1929,14 @@ def create_app(db_path=None, api_key=None):
             results=await asyncio.gather(*(switch(d) for d in chosen))
             if not any(ok for _,ok in results): return {'blad':' '.join(text for text,_ in results)}
             return {'wykonano':[text for text,_ in results]}
+        async def raport(args):
+            return {'raport':await make_report(args['ktory'])}
         async def warsztat(args):
             return await run_routine(args['akcja'],'voice')
         if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
         if any(d.enabled for d in switch_config().devices): handlers['wlacznik']=wlacznik
         if routine_possible(): handlers['warsztat']=warsztat
+        handlers['raport']=raport
         if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
         return handlers
 
@@ -2380,6 +2385,13 @@ def create_app(db_path=None, api_key=None):
         _,devices,heating=routine_parts()
         return any(d.enabled for d in devices) or heating.enabled and not heating.ready()
 
+    async def gate_now(source):
+        """State read from the real gate, 'unknown' when it does not tell, None when there is no gate."""
+        with db() as c: gate_config,_=gate.load(c)
+        if gate_config.driver in ('disabled','simulator'): return None
+        try: return (await asyncio.wait_for(run_gate('status',source),5)).get('state','unknown')
+        except (HTTPException,asyncio.TimeoutError): return 'unknown'
+
     async def run_routine(action,source):
         (config,_),devices,heating=await run_in_threadpool(routine_parts)
         closing=action==routine.CLOSE; part=getattr(config,action); on=not closing
@@ -2399,16 +2411,74 @@ def create_app(db_path=None, api_key=None):
             else: steps.append((device.name,switch(device)))
         if heating.enabled and not heating.ready() and (part.heat_off if closing else part.heat): steps.append(('Ogrzewanie',heat()))
         done,problems=await routine.gather(steps,routine_running)
-        with db() as c: gate_config,_=gate.load(c)
-        state=None
-        if gate_config.driver not in ('disabled','simulator'):
-            try: state=(await asyncio.wait_for(run_gate('status',source),5)).get('state','unknown')
-            except (HTTPException,asyncio.TimeoutError): state='unknown'
+        state=await gate_now(source)
         result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
         remark=routine.gate_remark(closing,state)
         if remark: result['brama']=remark
         with db() as c: audit(c,'workshop.'+('closed' if closing else 'opened'),{'source':source,'done':len(done),'failed':len(problems),'left':len(left),'gate':state})
         return result
+
+    # ---- Morning and evening report (CL-502) ----
+    async def make_report(kind):
+        _,devices,heating=await run_in_threadpool(routine_parts)
+        today=f'{datetime.fromtimestamp(reporter.clock(),burner.TZ):%Y-%m-%d}'
+        def read():
+            with db() as c: tasks_open=live_memory.list_tasks(c,'open',200)
+            problems=host.report(dbfile.parent)['problems']
+            return tasks_open,problems
+        tasks_open,problems=await run_in_threadpool(read)
+        burning=heating.enabled and not heating.ready()
+        if kind==report.MORNING:
+            if burning:
+                with db() as c: problems=[a['message']+'.' for a in burner.open_alarms(c)]+problems
+            workshop=None
+            if live_configured():
+                try: workshop=await asyncio.wait_for(autologika_live.brief(live_adapter(),today),20)
+                except Exception: workshop=False  # noqa: BLE001 - said in the report
+            return report.morning(workshop=workshop,tasks=tasks_open,today=today,problems=problems)
+        async def state(device):
+            try: return await asyncio.wait_for(read_switch(device),12)
+            except Exception: return None  # noqa: BLE001 - said in the report
+        active=[d for d in devices if d.enabled]
+        states=dict(zip([d.name for d in active],await asyncio.gather(*(state(d) for d in active))))
+        heat=None
+        if burning:
+            seen=await burner_monitor.poll_once(heating)
+            heat={'online':seen is not None,'on':bool(seen and (seen['armed'] or seen['running'])),'target':seen['target'] if seen else None}
+        return report.evening(devices=states,heating=heat,gate=await gate_now('raport'),tasks=tasks_open,today=today,problems=problems)
+
+    async def publish_report(kind,text):
+        def store():
+            with db() as c:
+                c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
+        await run_in_threadpool(store)
+        notifier.alarm(report.TITLES[kind],report.short(text),tag='report',view='notifications')
+
+    reporter=report.Reporter(db,make_report,publish_report,available=dbfile.exists)
+    app.state.reporter=reporter
+
+    class ReportsUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    class ReportShow(Strict):
+        ktory:Literal['poranny','wieczorny']
+
+    @api.get('/config/reports',dependencies=[Depends(auth)])
+    def reports_read():
+        with db() as c: config,revision=report.load(c)
+        return {'config':config.model_dump(),'revision':revision}
+
+    @api.put('/config/reports',dependencies=[Depends(auth)])
+    def reports_write(body:ReportsUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            report.save(c,body.config,body.revision,datetime.fromtimestamp(reporter.clock(),burner.TZ)); audit(c,'report.config_changed',{})
+        return reports_read()
+
+    @api.post('/reports/show',dependencies=[Depends(auth)])
+    async def reports_show(body:ReportShow):
+        return {'text':await make_report(body.ktory)}
 
     @api.get('/routines',dependencies=[Depends(auth)])
     def routines_read():
