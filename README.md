@@ -1,3 +1,13 @@
+## Niewydane — „sprawdziłem” dla niepewnych przyjęć, CL-104 (2026-12-29)
+
+- Gdy połączenie urwie się przy zapisie i AutoLogika nie odpowie, JARVIS nie przyjmuje następnych aut. Teraz właściciel może to sam rozstrzygnąć na Pulpicie albo w widoku Warsztat.
+- „Zlecenie jest w AutoLogice”: podyktowany szkic znika, więc auto nie zapisze się drugi raz. „Nie ma go”: szkic zostaje i można go potwierdzić od nowa.
+- Odpowiedzieć można dopiero 10 minut po wysłaniu (po restarcie: 10 minut od startu), bo wcześniej spóźniony zapis mógłby jeszcze dotrzeć. Czas nie zależy od zegara komputera.
+
+Wykonane kontrole: `pytest -q` **1621 PASS / 77 skip** (`tests/test_intake_resume.py`, 23), vitest 226, typecheck i build PASS.
+
+Ograniczenia: NOT_RUN z prawdziwą AutoLogiką, Gemini i mikrofonem. Karta pokazuje tylko godzinę wysłania, bo dziennik celowo nie trzyma danych klienta. Do czasu parowania z AutoLogiką karta się nie pojawi.
+
 ## Niewydane — kopia bazy na pendrivie, CL-306 (2026-12-29)
 
 - Podłączasz dowolny pendrive do Raspberry i w System → Komputer JARVIS-a raz klikasz „Zapisuj kopie na…”. Od tej chwili kopia powstaje co noc i po każdym podłączeniu tego pendrive'a. Zostaje 14 ostatnich, a inne pliki na nim są nietknięte.
@@ -42,7 +52,7 @@ Ograniczenia: NOT_RUN z prawdziwym urządzeniem Setti/Tuya, Shelly, Home Assista
 
 Wykonane kontrole: `pytest -q` **1529 PASS / 78 skip**, w tym `tests/test_intake_resume.py` (19).
 
-Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. Odłożone szkice są tylko w pamięci: restart JARVIS-a je usuwa. Przyjęcia wysłanego z nieznanym wynikiem nie da się wznowić w innej rozmowie; jeśli się nie zapisało, trzeba je podyktować od nowa. Przycisku „sprawdziłem” jeszcze nie ma.
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. Odłożone szkice są tylko w pamięci: restart JARVIS-a je usuwa. Przyjęcia wysłanego z nieznanym wynikiem nie da się wznowić w innej rozmowie; jeśli się nie zapisało, trzeba je podyktować od nowa.
 
 ## Niewydane — przyjęcie auta w rozmowie głosowej, CL-104 (2026-12-29)
 
@@ -63,7 +73,7 @@ Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie spraw
 
 Wykonane kontrole: `pytest -q` **1486 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (41) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 
-Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku JARVIS blokuje kolejne przyjęcia, dopóki właściciel nie sprawdzi AutoLogiki. Przycisku „sprawdziłem” jeszcze nie ma.
+Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku JARVIS blokuje kolejne przyjęcia, dopóki właściciel nie sprawdzi AutoLogiki.
 
 ## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
 

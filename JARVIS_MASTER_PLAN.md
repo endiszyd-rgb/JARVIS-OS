@@ -533,6 +533,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 | 2026-12-29 | CL-304, część M5.3 (RECENZJA) | Światła, gniazdka i komputery w panelu i głosem (jarvis/switches.py). Statusy M0–M8 bez zmian. | pytest 1567 PASS / 78 skip; vitest 216, typecheck, build PASS. Prawdziwe urządzenia: NOT_RUN. | gałąź feature/cl-304-urzadzenia | recenzja; próba z urządzeniem właściciela |
 | 2026-12-29 | CL-306, część M8.3 (RECENZJA) | Raspberry Pi bez opieki: zegar po zaniku prądu, naprawa bazy z kopii, nadzór zawieszeń, stan komputera. Statusy M0–M8 bez zmian. | pytest 1600 PASS / 79 skip; vitest 219. Próba arm64 z systemd: GitHub Actions. Fizyczne Raspberry Pi: NOT_RUN. | gałąź feature/cl-306-raspberry | recenzja; próba na Raspberry właściciela |
 | 2026-12-29 | CL-306, część 2, M8.3 (RECENZJA) | Kopia bazy na pendrivie wybranym przez właściciela i odtworzenie z niego na nowej karcie (jarvis/usb_backup.py). Statusy M0–M8 bez zmian. | pytest 1617 PASS / 77 skip; vitest 221. Próba arm64 z urządzeniem loop: GitHub Actions. Prawdziwy pendrive i Raspberry Pi: NOT_RUN. | gałąź feature/cl-306-kopia-usb | recenzja; próba na Raspberry właściciela |
+| 2026-12-29 | CL-104, część 6 (RECENZJA) | Właściciel sam rozstrzyga przyjęcie o nieznanym wyniku: jest w AutoLogice albo go nie ma. Statusy M0–M8 bez zmian. | pytest 1621 PASS / 77 skip; vitest 226. Prawdziwa AutoLogika: NOT_RUN. | gałąź feature/cl-104-sprawdzilem | recenzja; próba po sparowaniu |
 
 ## Blokady i decyzje użytkownika
 
