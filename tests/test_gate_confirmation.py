@@ -1,6 +1,8 @@
 """CL-301: the model cannot confirm a gate movement by itself, and a real stop signal is never delayed."""
 import asyncio
 import contextlib
+import json
+import sqlite3
 
 import pytest
 from fastapi import HTTPException
@@ -394,3 +396,14 @@ def test_settings_that_do_not_touch_the_signals_keep_the_check(client):
     configure(client, **config)
     configure(client, **{**config, 'name': 'Brama 1', 'travel_seconds': 20, 'tuya_local': {**config['tuya_local'], 'local_key': 'n' * 16}})
     assert saved_config(client)['stop_verified'] is True
+
+
+def test_going_back_to_the_released_version_keeps_the_gate(client, tmp_path):
+    """0.25.0 refuses settings with a field it does not know and would run the simulator instead of the gate."""
+    configure(client, driver='tuya_local', stop_verified=True, tuya_local={**LOCAL, 'stop_dp': 2})
+    with sqlite3.connect(tmp_path / 'gate.db') as db:
+        stored = json.loads(db.execute("SELECT value FROM device_config WHERE id='gate'").fetchone()[0])
+        assert set(stored) == {'driver', 'name', 'require_confirmation', 'cooldown_seconds', 'travel_seconds', 'pulse', *gate.SECTIONS.values()}
+        stored['tuya_local']['stop_dp'] = 3   # changed there; back in this version the old check no longer counts
+        db.execute("UPDATE device_config SET value=? WHERE id='gate'", (json.dumps(stored),))
+    assert saved_config(client)['driver'] == 'tuya_local' and saved_config(client)['stop_verified'] is False

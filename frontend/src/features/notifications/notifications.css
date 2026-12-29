@@ -11,3 +11,5 @@
 .notifications-list p { margin-bottom: 12px; color: var(--text); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
 .notifications-list time { color: var(--subtle); font-size: 11px; line-height: 1.6; }
 @media (max-width: 640px) { .notifications-heading { display: block; } .notifications-heading .button { margin-bottom: 22px; } }
+.push-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.notifications-panel + .notifications-panel { margin-top: 20px; }

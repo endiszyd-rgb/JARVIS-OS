@@ -32,6 +32,7 @@ import logging
 log=logging.getLogger("jarvis.main")
 from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host, db_check
 from .body_limit import BodyLimit
+from . import push
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
 from . import identity, passkeys, remote_access, security_api, postgres_api, postgres_memory_api, postgres_context_api, postgres_profiles_api, control_ui
@@ -207,6 +208,7 @@ def create_app(db_path=None, api_key=None):
         finally:
             alive.cancel()
             if heating is not None: await heating.stop()
+            await app.state.notifier.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
     app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.25.0', docs_url=None, redoc_url=None, openapi_url=None)
@@ -2235,6 +2237,49 @@ def create_app(db_path=None, api_key=None):
     app.state.burner_config=burner_config
     burner_monitor=burner.Monitor(db,audit)
     app.state.burner_monitor=burner_monitor
+    notifier=push.Notifier(db,audit)
+    app.state.notifier=notifier
+    burner_monitor.on_alarm=lambda title,message: notifier.alarm(title,message,tag='burner',view='heating')
+
+    class PushDevice(Strict):
+        endpoint:str=Field(max_length=1000)
+        p256dh:str=Field(max_length=200)
+        auth:str=Field(max_length=60)
+        name:str=Field(default='',max_length=60)
+
+    @api.get('/push',dependencies=[Depends(auth)])
+    def push_overview():
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            data=push.ensure(c)
+        return {'public_key':push.public_key(data),'devices':push.listed(data)}
+
+    @api.post('/push/devices',status_code=201,dependencies=[Depends(auth)])
+    def push_add(body:PushDevice):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            ident=push.add(c,body.endpoint,body.p256dh,body.auth,body.name)
+            audit(c,'push.device_added',{'id':ident})
+        return {'id':ident}
+
+    @api.delete('/push/devices/{ident}',dependencies=[Depends(auth)])
+    def push_remove(ident:uuid.UUID):
+        notifier.removed.add(str(ident))   # first: an alarm being sent right now must not start another attempt
+        try:
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE')
+                if not push.remove(c,str(ident)): raise HTTPException(404,'Nie ma takiego urządzenia')
+                audit(c,'push.device_removed',{'id':str(ident)})
+        except Exception:
+            notifier.removed.discard(str(ident))   # still on the list, so it still gets alarms
+            raise
+        return {'removed':str(ident)}
+
+    @api.post('/push/devices/{ident}/test',dependencies=[Depends(auth)])
+    async def push_test(ident:uuid.UUID):
+        result=await notifier.send('JARVIS','To jest próbne powiadomienie z warsztatu.',tag='test',view='notifications',only=str(ident),delays=())
+        if not result['sent']: raise HTTPException(502,'Powiadomienie nie zostało przyjęte; włącz powiadomienia na tym urządzeniu ponownie')
+        return result
 
     async def burner_heat(on,target,ramp,source,minutes=None):
         config=burner_config()

@@ -1,3 +1,14 @@
+## Niewydane — wszystkie gotowe zmiany razem, Sprint 1 (2026-12-29)
+
+- Gałąź `integracja/sprint-1` łączy PR #14–#28 w jedną całość. Poza kodem z tych PR-ów są w niej trzy rzeczy:
+- **Alarm na telefon** obejmuje też nieudane wyłączenie palnika i niewykonany koniec grzania na czas.
+- **Powrót do 0.25.0 nie psuje bramy.** Potwierdzenie działania „stop” jest zapisane osobno. Wcześniej stara wersja nie rozumiała zapisanych ustawień i po cichu przechodziła na symulator bramy.
+- Po takim powrocie i zmianie sterownika bramy w starej wersji „stop” trzeba sprawdzić od nowa.
+
+Wykonane kontrole: `pytest -q` **1668 PASS / 77 skip**, vitest 234, typecheck i build PASS. Baza utworzona przez 0.25.0 (brama, palnik, zadania) otwarta w tej wersji, zapisana i otwarta z powrotem w 0.25.0: dane i ustawienia zachowane.
+
+Ograniczenia: takie jak w poszczególnych opisach niżej. NOT_RUN z prawdziwymi urządzeniami, telefonem, Gemini i AutoLogiką. Zapis przyjęcia auta do AutoLogiki pozostaje ukryty do czasu sparowania.
+
 ## Niewydane — ogrzewanie: pewne wyłączanie, grzanie na czas, wolne, CL-302 (2026-12-29)
 
 - **Wyłączenie jest ponawiane do skutku**: z harmonogramu także po restarcie JARVIS-a, a ręczne wtedy, gdy nie wiadomo, czy doszło (nie czeka przy tym na zegar z sieci). Wcześniej jedno nieudane polecenie albo restart w tej chwili zostawiały palnik włączony, np. na cały weekend. Spóźnionego włączenia (ponad 3 minuty) JARVIS nadal nie nadrabia. Jeśli po takim nieudanym wyłączeniu palnik grzeje, a według harmonogramu trwa już czas grzania, JARVIS ustawia temperaturę z harmonogramu.
@@ -138,6 +149,18 @@ Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie
 Wykonane kontrole: `pytest -q` **1208 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 40). Panel bez zmian, nie testowany ponownie.
 
 Ograniczenia: szkice są tylko w pamięci, znikają po restarcie i same po 2 godzinach. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
+## Niewydane — alarmy ogrzewania na telefon, część CL-305 (2026-12-28)
+
+- **Powiadomienia na telefon** (`jarvis/push.py`): awaria palnika, brak kontaktu z palnikiem i niewykonany harmonogram. *Powiadomienia → Alarmy na telefon → Włącz na tym urządzeniu*, potem *Wyślij próbę*. Do 10 urządzeń właściciela.
+- Standard Web Push, bez konta i bez opłat. Treść jest szyfrowana dla konkretnego telefonu, a JARVIS łączy się tylko z sieciami powiadomień Apple, Google, Mozilla i Microsoft. Adres i klucze urządzenia nie wracają do panelu ani do dziennika.
+- Nieudane wysłanie jest ponawiane trzy razy, a rejestracja telefonu sprawdzana przed każdą próbą: usunięty telefon nie dostaje już nic, z wyjątkiem żądania będącego w drodze. Wypisane urządzenie znika z listy. Błąd powiadomień nie zatrzymuje monitora palnika.
+- `push-worker.js` tylko pokazuje powiadomienie i otwiera właściwy ekran. Nie przechowuje panelu offline.
+
+Wykonane kontrole: `pytest -q` **1201 PASS / 78 skip** (nowe `tests/test_push.py`; szyfrowanie zgodne z przykładem z RFC 8291), vitest **216 PASS**, typecheck i build PASS. Chrome 390 px: ekran bez błędów, `push-worker.js` się rejestruje.
+
+Po recenzji: usunięte urządzenie nie dostaje już żadnej nowej próby, adres telefonu nie trafia do logów, a włączanie działa też pod adresem `/control` bez ukośnika. Po próbie połączenia gałęzi: `push` ma w `main.py` osobny import, żeby gałąź łączyła się w kodzie bez konfliktu z CL-102 (bez zmiany działania).
+
+Ograniczenia: **NOT_RUN na prawdziwym telefonie i z prawdziwą siecią powiadomień.** Potrzebny adres https (np. Tailscale), a na iPhonie ikona JARVIS-a na ekranie początkowym. Gdy warsztat nie ma internetu albo Raspberry nie działa, alarm nie wyjdzie. Bezpieczeństwo palnika od powiadomień nie zależy.
 
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 

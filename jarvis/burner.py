@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import asyncio
 import ipaddress
 import json
+import logging
 import re
 import time
 import uuid
@@ -29,6 +30,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from . import host
+
+log = logging.getLogger('jarvis.burner')
 
 SECRET_MASK = '••••••••'
 TZ = ZoneInfo('Europe/Warsaw')
@@ -429,6 +432,7 @@ class Monitor:
         self.last_point = 0.0
         self.failed = None         # the last thing that did not work, to tell about it once
         self.lock = asyncio.Lock()  # one command at a time, together with its plan
+        self.on_alarm = None  # (title, message) → notification; must return at once
         self.task = None
         self.wake = asyncio.Event()
 
@@ -444,6 +448,13 @@ class Monitor:
                 'next_schedule': next_entry(config, datetime.fromtimestamp(now, TZ), paused), 'paused_until': paused,
                 'timer': {'until': plan.until, 'after_target': plan.after_target if plan.after_on else None} if plan.until else None}
 
+    def _alarm(self, title, message):
+        if self.on_alarm is not None:
+            try:
+                self.on_alarm(title, message)
+            except Exception as exc:  # noqa: BLE001 - a notification problem must not stop the monitor
+                log.warning('Burner notification failed: %s', type(exc).__name__)
+
     async def poll_once(self, config: BurnerConfig):
         now = self.clock()
         try:
@@ -452,11 +463,13 @@ class Monitor:
             self.last_error = str(exc.detail)
             if not self.offline_alarm and self.last_ok is not None and now - self.last_ok >= config.offline_alarm_seconds:
                 self.offline_alarm = True
+                message = (f'Brak kontaktu z palnikiem od {round((now - self.last_ok) / 60)} min '
+                           '(palnik dalej pracuje sam według ostatniej nastawy)')
                 with self.db() as c:
-                    add_event(c, 'brak_kontaktu', f'Brak kontaktu z palnikiem od {round((now - self.last_ok) / 60)} min '
-                              '(palnik dalej pracuje sam według ostatniej nastawy)', now=now)
+                    add_event(c, 'brak_kontaktu', message, now=now)
+                self._alarm('Ogrzewanie: brak kontaktu', message)
             return None
-        previous = self.state
+        previous, fault = self.state, None
         self.state, self.last_ok, self.last_error = state, now, ''
         with self.db() as c:
             if self.offline_alarm:
@@ -466,12 +479,15 @@ class Monitor:
             if state['state'] == FAULT_STATE and (previous is None or previous['state'] != FAULT_STATE):
                 add_event(c, 'awaria', 'Awaria palnika: ' + state['fault'], now=now)
                 self.audit(c, 'burner.fault', {'fault': state['fault']})
+                fault = 'Awaria palnika: ' + state['fault'] + '. Kasowanie tylko na panelu palnika.'
             elif previous is not None and previous['state'] == FAULT_STATE and state['state'] != FAULT_STATE:
                 add_event(c, 'awaria_skasowana', 'Awaria skasowana na panelu palnika', now=now)
                 c.execute("UPDATE burner_events SET acknowledged=1 WHERE kind='awaria' AND acknowledged=0")
             if now - self.last_point >= HISTORY_EVERY:
                 store_point(c, state, now)
                 self.last_point = now
+        if fault:
+            self._alarm('Awaria palnika', fault)
         return state
 
     def online(self, config, now):
@@ -553,6 +569,8 @@ class Monitor:
             add_event(c, kind, message, 'harmonogram', now=now)
             if audit:
                 self.audit(c, 'burner.schedule', audit)
+        if kind == 'blad':
+            self._alarm('Harmonogram ogrzewania', message)
 
     async def _entry(self, config, plan, now):
         """Do what the schedule asks for. True: something was due, also when it did not work and will be repeated."""

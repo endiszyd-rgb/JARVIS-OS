@@ -27,6 +27,7 @@ CL-201–207 zależą od odpowiednich GPT-201–206, CL-401–406 od GPT-3xx i G
 |---|---|---|---|---|
 | CL-301 | `jarvis/gate.py`, `jarvis/live_voice.py` | — | Model nie potwierdza za właściciela; osobny „stop” bez opóźnień; próba z prawdziwą bramą | W TOKU: kod do recenzji (gałąź `feature/cl-301-potwierdzenie-bramy`), brama NOT_RUN |
 | CL-304 | `jarvis/switches.py`, `frontend/src/features/switches/` | — | Włączanie po nazwie z panelu i głosem; stan tylko z odczytu; pytanie tam, gdzie ustawił właściciel; brama i palnik poza listą | W TOKU: kod do recenzji (gałąź `feature/cl-304-urzadzenia`), urządzenia NOT_RUN |
+| CL-305 | `jarvis/push.py`, `jarvis/burner.py`, panel powiadomień | — | Alarm palnika dociera na telefon właściciela; błąd wysyłki nie wpływa na monitor | W TOKU: kod do recenzji (gałąź `feature/cl-305-powiadomienia`), telefon NOT_RUN |
 | CL-306 | `jarvis/host.py`, `jarvis/db_check.py`, `scripts/rpi/` | — | Start bez opieki po zaniku prądu, uszkodzonej bazie i zawieszeniu; próba na arm64 z systemd | W TOKU: kod do recenzji (gałąź `feature/cl-306-raspberry`), Raspberry NOT_RUN |
 
 Decyzje Andreasa z 2026-12-28:

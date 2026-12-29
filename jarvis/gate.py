@@ -202,9 +202,18 @@ def load(c) -> tuple[GateConfig, int]:
     if row is None:
         return GateConfig(), 0
     try:
-        return GateConfig.model_validate_json(row[0]), row[1]
+        config = GateConfig.model_validate_json(row[0])
     except ValidationError:
         return GateConfig(), row[1]
+    checked = c.execute('SELECT value FROM device_config WHERE id=?', (STOP_ROW,)).fetchone()
+    return config.model_copy(update={'stop_verified': checked is not None and checked[0] == _signals_mark(config)}), row[1]
+
+
+STOP_ROW = 'gate_stop'
+
+
+def _signals_mark(config):
+    return hashlib.sha256(json.dumps(signals(config), sort_keys=True).encode()).hexdigest()
 
 
 def save(c, incoming: dict, expected_revision: int | None = None) -> tuple[GateConfig, int]:
@@ -218,7 +227,12 @@ def save(c, incoming: dict, expected_revision: int | None = None) -> tuple[GateC
     config.selected()
     if previous.stop_verified and signals(config) != signals(previous):
         config = config.model_copy(update={'stop_verified': False})  # it was checked on another device or signal
-    c.execute('UPDATE device_config SET value=?,revision=revision+1,updated=? WHERE id=?', (config.model_dump_json(), time.time(), 'gate'))
+    # The owner's check has its own row: JARVIS 0.25.0 refuses settings with a field it does not know, and going back to it
+    # would leave the workshop without the gate.
+    c.execute('UPDATE device_config SET value=?,revision=revision+1,updated=? WHERE id=?', (config.model_dump_json(exclude={'stop_verified'}), time.time(), 'gate'))
+    c.execute('DELETE FROM device_config WHERE id=?', (STOP_ROW,))
+    if config.stop_verified:
+        c.execute('INSERT INTO device_config VALUES(?,?,1,?)', (STOP_ROW, _signals_mark(config), time.time()))
     return config, revision + 1
 
 
