@@ -53,14 +53,17 @@ def stamp(copy: Path):
         os.utime(copy, (max(others) + 1,) * 2)
 
 
+def good_copy(copy: Path):
+    """Undamaged and really a JARVIS database: an empty file is a correct, but empty, database for SQLite."""
+    if not copy.stat().st_size or damaged(copy, read_only=True) is not False:
+        return False
+    with closing(sqlite3.connect(copy.absolute().as_uri() + '?mode=ro', uri=True)) as c:
+        return c.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('device_config','audit')").fetchone()[0] == 2
+
+
 def newest_good(folder):
     copies = sorted((p for pattern in COPIES for p in folder.glob(pattern)), key=lambda p: p.stat().st_mtime, reverse=True)
-    for copy in copies:
-        if copy.stat().st_size and damaged(copy, read_only=True) is False:
-            with closing(sqlite3.connect(copy.absolute().as_uri() + '?mode=ro', uri=True)) as c:
-                if c.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('device_config','audit')").fetchone()[0] == 2:
-                    return copy
-    return None
+    return next((copy for copy in copies if good_copy(copy)), None)
 
 
 def repair(database: Path, folder: Path, now=None):

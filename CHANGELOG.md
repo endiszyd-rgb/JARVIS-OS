@@ -5,7 +5,7 @@
 - Kopia jest sprawdzana przed zapisem i jeszcze raz odczytywana z pendrive'a. Uszkodzona baza na niego nie trafia. Brak miejsca, błąd zapisu i kopia starsza niż 3 dni są w ostrzeżeniach.
 - **Nowa karta pamięci:** instalator sam znajduje kopię na podłączonym pendrivie i odtwarza bazę, ustawienia i klucz właściciela.
 
-Wykonane kontrole: `pytest -q` **1615 PASS / 77 skip** (`tests/test_usb_backup.py`, 13; z zastępczym poleceniem `sqlite3`), vitest 221, typecheck i build PASS. Próba na arm64 z systemd (wybór, kopia po kliknięciu i po nocnej, nowa karta) jest w `scripts/rpi_ci_check.sh`, krok 6: PASS na 3620d3d. Testy Windows wykryły tam brak `os.O_NONBLOCK`; poprawione.
+Wykonane kontrole: `pytest -q` **1616 PASS / 77 skip** (`tests/test_usb_backup.py`, 14; z zastępczym poleceniem `sqlite3`), vitest 221, typecheck i build PASS. Próba na arm64 z systemd (wybór, kopia po kliknięciu i po nocnej, nowa karta) jest w `scripts/rpi_ci_check.sh`, krok 6: PASS na 3620d3d. Testy Windows wykryły tam brak `os.O_NONBLOCK`; po poprawce PASS na 8c91b9f.
 
 Ograniczenia: NOT_RUN z prawdziwym pendrive'em i fizycznym Raspberry Pi; wykrycie podłączenia (udev) nie jest sprawdzone. Kopia na pendrivie nie jest szyfrowana i zawiera klucze JARVIS-a. Formaty: FAT32, exFAT, ext4.
 

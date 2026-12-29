@@ -136,6 +136,26 @@ def test_a_new_card_gets_the_newest_good_copy_back(pi, tmp_path):
     assert db_check.damaged(target / 'jarvis.db') is False
 
 
+def test_an_empty_file_or_another_database_is_not_a_copy(pi, tmp_path):
+    pi.choose()
+    for text in ('one1', 'two2', 'three'):
+        change(pi, text)
+        pi.run()
+    names = pi.kept()
+    folder = pi.stick / usb_backup.FOLDER
+    (folder / names[-1]).write_bytes(b'')
+    (folder / names[-2]).unlink()
+    c = sqlite3.connect(folder / names[-2])
+    c.execute('CREATE TABLE other(x)')
+    c.commit()
+    c.close()
+    target = tmp_path / 'new'
+    target.mkdir()
+    assert usb_backup.restore(target) == names[0] and note(target / 'jarvis.db') == 'one1'
+    (pi.data / 'jarvis.db').write_bytes(b'')   # and an emptied database does not go to the stick
+    assert 'Nie udało się odczytać bazy' in pi.run()['error'] and pi.kept() == names
+
+
 def test_nothing_to_restore_two_sticks_and_only_bad_copies(pi, tmp_path):
     target = tmp_path / 'new'
     target.mkdir()

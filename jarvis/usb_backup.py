@@ -155,7 +155,7 @@ def fresh_copy(data, target, user='jarvis'):
     who = {'user': user, 'group': user, 'extra_groups': []} if user else {}
     with open(target, 'wb') as out:
         done = subprocess.run([sys.executable, '-I', '-B', os.path.abspath(__file__), 'dump', str(data / 'jarvis.db')], stdout=out, stderr=subprocess.DEVNULL, timeout=1800, **who)
-    if done.returncode or not target.stat().st_size:
+    if done.returncode or not _db_check().good_copy(target):
         raise Trouble('Nie udało się odczytać bazy JARVIS-a.')
 
 
@@ -234,7 +234,7 @@ def restore(target):
                 place.mkdir(mode=0o700)
                 for copy in available:
                     shutil.copyfile(copy, place / 'jarvis.db')
-                    if check.damaged(place / 'jarvis.db', read_only=True) is False:
+                    if check.good_copy(place / 'jarvis.db'):
                         break
                 else:
                     raise Trouble('Na pendrivie są kopie JARVIS-a, ale żadna nie jest dobra.')
