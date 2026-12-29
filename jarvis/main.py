@@ -63,6 +63,9 @@ class Manifest(Strict):
     protocol: Literal['demo', 'mcp', 'openapi'] = 'demo'
     description: str = Field(default='', max_length=1000)
 
+class OffcardIn(Strict):
+    id: str | None = Field(pattern=r'^[A-Za-z0-9-]{4,64}$')
+
 class Toggle(Strict):
     enabled: bool
 
@@ -406,6 +409,14 @@ def create_app(db_path=None, api_key=None):
 
     @api.get('/system/host', dependencies=[Depends(auth)])
     def system_host():
+        return host.report(dbfile.parent)
+
+    @api.put('/system/offcard', dependencies=[Depends(auth)])
+    def system_offcard(body: OffcardIn):
+        if not host.choose_offcard(dbfile.parent, body.id):
+            raise HTTPException(409, 'Tego pendrive’a już nie widać. Podłącz go jeszcze raz.')
+        with db() as c:
+            audit(c, 'database.offcard_chosen', {'chosen': body.id is not None})
         return host.report(dbfile.parent)
 
     @api.get('/autologika/capabilities', dependencies=[Depends(require('workshop:read'))])

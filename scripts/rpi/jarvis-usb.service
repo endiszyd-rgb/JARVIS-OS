@@ -1,0 +1,28 @@
+[Unit]
+Description=JARVIS OS — kopia bazy na pendrivie właściciela
+ConditionPathExists=@PREFIX@/current/app/jarvis/usb_backup.py
+
+[Service]
+Type=oneshot
+# root only because of mounting; the database itself is read as jarvis, and a stick the owner did not choose is never opened
+ExecStart=@PREFIX@/current/venv/bin/python -I -B @PREFIX@/current/app/jarvis/usb_backup.py run @DATA@ @ETC@/jarvis.env /var/lib/jarvis-usb
+StateDirectory=jarvis-usb
+StateDirectoryMode=0755
+RuntimeDirectory=jarvis-usb
+RuntimeDirectoryMode=0700
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle
+# the stick is mounted for this program only and is free again as soon as it ends
+PrivateMounts=true
+PrivateNetwork=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=@DATA@
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native

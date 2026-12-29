@@ -1,0 +1,8 @@
+[Unit]
+Description=JARVIS OS — wybór pendrive'a na kopie w panelu
+
+[Path]
+PathChanged=@DATA@/usb-approved
+
+[Install]
+WantedBy=multi-user.target

@@ -19,6 +19,9 @@ RPI = ROOT / 'scripts' / 'rpi'
 posix_only = pytest.mark.skipif(os.name == 'nt', reason='bash scripts for the Raspberry Pi run on Linux')
 
 
+UNITS = ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer', 'jarvis-usb.service', 'jarvis-usb.path')
+
+
 def load_builder():
     spec = importlib.util.spec_from_file_location('build_rpi_package', ROOT / 'scripts' / 'build_rpi_package.py')
     module = importlib.util.module_from_spec(spec)
@@ -87,19 +90,19 @@ def test_installer_keeps_secrets_private_and_listens_locally():
 
 
 def test_units_have_no_unreplaced_placeholders():
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         assert '@' not in render(unit).replace('noreply@', ''), unit
     installer = (RPI / 'install.sh').read_text(encoding='utf-8')
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         assert unit in installer
 
 
 @posix_only
 @pytest.mark.skipif(not shutil.which('systemd-analyze'), reason='systemd-analyze not installed')
 def test_units_pass_systemd_verify(tmp_path):
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         (tmp_path / unit).write_text(render(unit), encoding='utf-8')
-    result = subprocess.run(['systemd-analyze', 'verify', '--man=no', *(str(tmp_path / u) for u in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'))],
+    result = subprocess.run(['systemd-analyze', 'verify', '--man=no', *(str(tmp_path / u) for u in UNITS)],
                             capture_output=True, text=True, env={'SYSTEMD_LOG_LEVEL': 'warning', 'PATH': '/usr/bin:/bin'})
     problems = [line for line in result.stderr.splitlines() if 'Unknown key' in line or 'Invalid' in line or 'Failed' in line]
     assert not problems, result.stderr

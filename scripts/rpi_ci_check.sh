@@ -83,12 +83,39 @@ ready
 [ "$(readlink -f /opt/jarvis-os/current)" = "$before" ]
 "$PKG/install.sh" --status
 
+step "6. Kopia poza kartą i nowa karta"
+export JARVIS_USB_EXTRA_DEVICE
+truncate -s 64M /tmp/stick.img; mkfs.vfat -n KLIENT /tmp/stick.img >/dev/null
+JARVIS_USB_EXTRA_DEVICE=$(losetup -f --show /tmp/stick.img); udevadm settle
+mkdir -p /run/systemd/system/jarvis-usb.service.d
+printf '[Service]\nEnvironment=JARVIS_USB_EXTRA_DEVICE=%s\n' "$JARVIS_USB_EXTRA_DEVICE" > /run/systemd/system/jarvis-usb.service.d/ci.conf
+systemctl daemon-reload
+key=$(sed -n 's/^JARVIS_API_KEY=//p' /etc/jarvis/jarvis.env)
+systemctl start jarvis-usb.service
+usb() { curl -fsS -H "X-Jarvis-Key: $key" "http://127.0.0.1:$PORT/api/v1/system/host" | python3 -c 'import json,sys; print(json.load(sys.stdin)["offcard"]['"$1"'])'; }
+mcopy_list() { mkdir -p /tmp/look; mount -o ro "$JARVIS_USB_EXTRA_DEVICE" /tmp/look; ls -A /tmp/look /tmp/look/JARVIS-kopie 2>/dev/null || true; umount /tmp/look; }
+[ -z "$(mcopy_list | grep jarvis- || true)" ]   # connected but not chosen: nothing is written
+id=$(usb '"devices"][0]["id"')
+curl -fsS -H "X-Jarvis-Key: $key" -H 'content-type: application/json' -X PUT "http://127.0.0.1:$PORT/api/v1/system/offcard" -d "{\"id\":\"$id\"}" >/dev/null
+for _ in $(seq 1 60); do [ "$(usb '"last_copy"')" != None ] && break; sleep 1; done   # the click alone starts the copy
+[ "$(usb '"last_copy"')" != None ] || { journalctl -u jarvis-usb --no-pager -n 50; cat /var/lib/jarvis-usb/status.json; exit 1; }
+curl -fsS -H "X-Jarvis-Key: $key" -H 'content-type: application/json' -X POST "http://127.0.0.1:$PORT/api/v1/tasks" -d '{"text":"CI: zadanie na pendrivie"}' >/dev/null
+systemctl start jarvis-backup.service   # the nightly copy brings the stick up to date by itself
+for _ in $(seq 1 60); do [ "$(mcopy_list | grep -c 'jarvis-0.*sqlite3$')" -ge 2 ] && break; sleep 1; done
+mcopy_list; [ "$(mcopy_list | grep -c 'jarvis-0.*sqlite3$')" -ge 2 ]
+systemctl stop jarvis jarvis-usb.path jarvis-backup.timer
+rm -rf /var/lib/jarvis /var/lib/jarvis-usb /etc/jarvis /opt/jarvis-os   # the card died
+"$PKG/install.sh"
+ready
+curl -fsS -H "X-Jarvis-Key: $key" "http://127.0.0.1:$PORT/api/v1/tasks" | grep -q 'CI: zadanie na pendrivie'   # the same key and data
+[ "$(usb '"chosen"')" = "$id" ]
+
 step "Raport"
 python3 - "$REPORT" "$health" <<'EOF'
 import json, platform, sys
 json.dump({'ok': True, 'machine': platform.machine(), 'health': json.loads(sys.argv[2]),
            'checks': ['install', 'systemd enabled+active', 'runs as jarvis on 127.0.0.1', 'panel 200', 'go2rtc starts',
-                      'restart after kill -9', 'nightly backup', 'watchdog restarts a hung program', 'damaged database restored', 'db+env import', 'bad db rejected', 'update', 'rollback']},
+                      'restart after kill -9', 'nightly backup', 'watchdog restarts a hung program', 'damaged database restored', 'db+env import', 'bad db rejected', 'update', 'rollback', 'copy on a chosen USB stick', 'new card restored from the stick']},
           open(sys.argv[1], 'w'), indent=1)
 EOF
 cat "$REPORT"

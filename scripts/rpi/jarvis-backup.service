@@ -1,5 +1,7 @@
 [Unit]
 Description=JARVIS OS — nocna kopia bazy
+# then the copy outside the memory card, if the owner chose a USB stick
+OnSuccess=jarvis-usb.service
 
 [Service]
 Type=oneshot

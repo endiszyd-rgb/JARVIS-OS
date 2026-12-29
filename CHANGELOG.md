@@ -1,3 +1,14 @@
+## Niewydane — kopia bazy na pendrivie, CL-306 (2026-12-29)
+
+- Podłączasz dowolny pendrive do Raspberry i w System → Komputer JARVIS-a raz klikasz „Zapisuj kopie na…”. Od tej chwili kopia powstaje co noc i po każdym podłączeniu tego pendrive'a. Zostaje 14 ostatnich, a inne pliki na nim są nietknięte.
+- Pendrive, którego właściciel nie wybrał, jest tylko pokazany na liście. JARVIS go nie otwiera i niczego na nim nie zapisuje.
+- Kopia jest sprawdzana przed zapisem i jeszcze raz odczytywana z pendrive'a. Uszkodzona baza na niego nie trafia. Brak miejsca, błąd zapisu i kopia starsza niż 3 dni są w ostrzeżeniach.
+- **Nowa karta pamięci:** instalator sam znajduje kopię na podłączonym pendrivie i odtwarza bazę, ustawienia i klucz właściciela.
+
+Wykonane kontrole: `pytest -q` **1615 PASS / 77 skip** (`tests/test_usb_backup.py`, 13; z zastępczym poleceniem `sqlite3`), vitest 221, typecheck i build PASS. Próba na arm64 z systemd (wybór, kopia po kliknięciu i po nocnej, nowa karta) jest w `scripts/rpi_ci_check.sh`, krok 6; wynik podaje PR.
+
+Ograniczenia: NOT_RUN z prawdziwym pendrive'em i fizycznym Raspberry Pi; wykrycie podłączenia (udev) nie jest sprawdzone. Kopia na pendrivie nie jest szyfrowana i zawiera klucze JARVIS-a. Formaty: FAT32, exFAT, ext4.
+
 ## Niewydane — Raspberry Pi bez opieki, CL-306 (2026-12-29)
 
 - **Po zaniku prądu:** Raspberry nie ma własnego zegara, więc harmonogram ogrzewania czeka, aż zegar ustawi się z sieci. Bez sieci harmonogram nie ruszy; ogrzewanie włączysz ręcznie.
@@ -8,7 +19,7 @@
 
 Wykonane kontrole: `pytest -q` **1600 PASS / 79 skip** (`tests/test_host.py`, 27), vitest 219, typecheck i build PASS. Próba na arm64 z systemd na GitHubie (zawieszenie, uszkodzona baza, aktualizacja, powrót): PASS na pierwszej wersji tej zmiany.
 
-Ograniczenia: NOT_RUN na fizycznym Raspberry Pi. Przywrócona kopia jest z ostatniej nocy, więc późniejsze zadania i notatki przepadają. Kopie leżą na tej samej karcie: gdy karta padnie, padną razem z nią.
+Ograniczenia: NOT_RUN na fizycznym Raspberry Pi. Przywrócona kopia jest z ostatniej nocy, więc późniejsze zadania i notatki przepadają. Kopie leżą na tej samej karcie; kopia poza kartą to osobna zmiana wyżej.
 
 ## Niewydane — światła, gniazdka i komputery, CL-304 (2026-12-29)
 

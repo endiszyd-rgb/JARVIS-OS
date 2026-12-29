@@ -11,7 +11,7 @@ import shutil
 import socket
 import time
 
-from . import db_check
+from . import db_check, usb_backup
 
 LOW_DISK = 1024 ** 3
 HOT_CELSIUS = 80  # the Pi slows down from here
@@ -50,6 +50,34 @@ def _supply(root):
     return None
 
 
+def offcard(data_folder: Path, root=Path('/')):
+    """The copy outside the memory card; None where the Raspberry Pi service for it is not installed."""
+    try:
+        status = json.loads((root / 'var/lib/jarvis-usb' / usb_backup.STATUS).read_text(encoding='utf-8'))
+        there = [{'id': d['id'], 'name': d['name'], 'size': d['size']} for d in status['devices'] if (root / 'sys/class/block' / d['part']).exists()]
+        chosen, last = usb_backup.approved(data_folder), status['last']
+        same = chosen is not None and chosen == status['approved']
+        return {'devices': there, 'chosen': chosen, 'connected': any(d['id'] == chosen for d in there),
+                'working': chosen is not None and not same, 'last_copy': last['time'] if same and last else None, 'error': status['error'] if same else None}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def choose_offcard(data_folder: Path, ident, root=Path('/')):
+    """The owner's click. False when that stick is not connected any more."""
+    target = data_folder / usb_backup.APPROVED
+    if ident is None:
+        target.unlink(missing_ok=True)
+        return True
+    state = offcard(data_folder, root)
+    if state is None or all(d['id'] != ident for d in state['devices']):
+        return False
+    fresh = target.with_name(target.name + '.new')
+    fresh.write_text(ident, encoding='ascii')
+    os.replace(fresh, target)
+    return True
+
+
 def report(data_folder: Path, root=Path('/'), now=None):
     now = time.time() if now is None else now
     disk = shutil.disk_usage(data_folder)
@@ -59,6 +87,7 @@ def report(data_folder: Path, root=Path('/'), now=None):
     data = {'disk_free': disk.free, 'disk_total': disk.total, 'celsius': round(int(heat) / 1000, 1) if heat and heat.lstrip('-').isdigit() else None,
             'low_voltage_now': supply[0] if supply else None, 'low_voltage_since_start': supply[1] if supply else None,
             'clock_trusted': clock_trusted(root), 'last_backup': max(copies) if copies else None}
+    data['offcard'] = usb = offcard(data_folder, root)
     problems = []
     if disk.free < LOW_DISK:
         problems.append(f'Na dysku zostało tylko {disk.free // 1024 ** 2} MB.')
@@ -72,6 +101,10 @@ def report(data_folder: Path, root=Path('/'), now=None):
         problems.append('Zegar nie jest jeszcze ustawiony z sieci. Harmonogram ogrzewania czeka.')
     if copies and data['clock_trusted'] and now - max(copies) > OLD_BACKUP_SECONDS:
         problems.append('Nocna kopia bazy nie zrobiła się od kilku dni.')
+    if usb and usb['error']:
+        problems.append('Kopia poza kartą: ' + usb['error'])
+    elif usb and usb['chosen'] and not usb['working'] and data['clock_trusted'] and (usb['last_copy'] is None or now - usb['last_copy'] > OLD_BACKUP_SECONDS):
+        problems.append('Kopia poza kartą nie zrobiła się od kilku dni.' + ('' if usb['connected'] else ' Podłącz pendrive z kopiami.'))
     return {**data, 'problems': problems}
 
 

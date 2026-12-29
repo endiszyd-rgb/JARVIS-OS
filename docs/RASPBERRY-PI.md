@@ -103,7 +103,18 @@ Na komputerze w warsztacie: Chrome → adres panelu → menu → *Zainstaluj apl
 | Program się zawiesił | systemd uruchamia go ponownie po 3 minutach |
 | Stan Raspberry | Panel → System → Komputer JARVIS-a |
 
-Kopie są na tej samej karcie pamięci, więc jej awaria zniszczy bazę razem z kopiami.
+## Kopia na pendrivie
+
+Nocne kopie są na tej samej karcie co baza, więc awaria karty zniszczy wszystko naraz. Dlatego podłącz do Raspberry pendrive i zostaw go tam na stałe.
+
+1. Podłącz dowolny pendrive (FAT32, exFAT albo ext4). Plików, które już na nim są, JARVIS nie rusza.
+2. Panel → System → Komputer JARVIS-a → **Zapisuj kopie na: …**
+
+Dalej JARVIS robi to sam: co noc i po każdym podłączeniu tego pendrive'a. Kopie są w folderze `JARVIS-kopie`, zostaje 14 ostatnich.
+
+**Po awarii karty:** wgraj system na nową kartę, włóż ten sam pendrive i uruchom `sudo ./install.sh`. Instalator sam odtworzy bazę, ustawienia i klucz właściciela. Tailscale trzeba włączyć od nowa (punkt 3).
+
+Kopia nie jest szyfrowana i zawiera klucze JARVIS-a. Trzymaj ten pendrive tak jak klucze do warsztatu.
 
 ## Ograniczenia (0.24.0)
 
