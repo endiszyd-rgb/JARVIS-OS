@@ -1,0 +1,13 @@
+.routine-tile { grid-column: 1 / -1; }
+.routine-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.routine-buttons .button { flex: 1 1 200px; }
+.routine-result { margin-top: 16px; font-size: 14px; }
+.routine-result p { margin: 0 0 6px; }
+.routine-result ul { margin: 0 0 12px; padding-left: 20px; }
+.routine-warning { color: var(--warning); }
+.routine-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 18px; }
+.routine-settings > .button { grid-column: 1 / -1; justify-self: start; }
+.routine-result a { color: var(--accent); text-decoration: underline; }
+.routine-part { margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.routine-target { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.routine-target input { display: block; width: 110px; min-height: 44px; margin-top: 6px; padding: 8px 10px; border: 1px solid #344153; border-radius: 8px; background: #0f1620; color: var(--text); font-size: 14px; }

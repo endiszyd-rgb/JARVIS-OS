@@ -1,3 +1,15 @@
+## Niewydane — otwieranie i zamykanie warsztatu, CL-503 (2026-12-29)
+
+- „Jarvis, zamykamy warsztat” albo przycisk w widoku Warsztat: światła i ogrzewanie wyłączają się naraz. „Otwieramy” włącza światła, a ogrzewanie tylko wtedy, gdy właściciel to ustawi. Listę urządzeń wybiera się na tej samej karcie.
+- Najpierw JARVIS podaje to, co się nie udało, i urządzenia wymagające osobnego potwierdzenia. Wolne urządzenie nie wstrzymuje odpowiedzi i nie jest przerywane.
+- **Bramy ta funkcja nie rusza.** JARVIS mówi, czy brama jest zamknięta. Zamknięcie to osobne polecenie z osobnym „tak”.
+- Gdy przy zamykaniu palnik nie odpowiada, wyłączenie jest ponawiane do skutku, także po wyraźnym błędzie.
+- Karta „Czy to przyjęcie się zapisało?” jest teraz także w widoku Warsztat, do którego odsyła JARVIS. Wcześniej była tylko na Pulpicie i w widoku AutoLogika.
+
+Wykonane kontrole: `pytest -q` **1679 PASS / 77 skip** (`tests/test_routine.py`, 11), vitest 238, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+
+Ograniczenia: NOT_RUN z prawdziwymi światłami, palnikiem, bramą, Gemini i Siri. Brama jednoprzyciskowa bez czujnika nie podaje stanu, więc JARVIS każe ją sprawdzić. Alarm, okna i kompresor bez sterowania zostają po stronie człowieka.
+
 ## Niewydane — wszystkie gotowe zmiany razem, Sprint 1 (2026-12-29)
 
 - Gałąź `integracja/sprint-1` łączy PR #14–#28 w jedną całość. Poza kodem z tych PR-ów są w niej trzy rzeczy:

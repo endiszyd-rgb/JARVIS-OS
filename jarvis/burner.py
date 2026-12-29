@@ -501,9 +501,10 @@ class Monitor:
         with self.db() as c:
             return load_plan(c)
 
-    async def command(self, config: BurnerConfig, on, target=None, ramp=None, minutes=None):
+    async def command(self, config: BurnerConfig, on, target=None, ramp=None, minutes=None, insist=False):
         """A command of a person. It replaces whatever the schedule has not done yet. With ``minutes`` the burner goes back
-        afterwards to what it did before: off, or the earlier temperature."""
+        afterwards to what it did before: off, or the earlier temperature. ``insist``: nobody stays to try again, so "off" is
+        repeated also after a clear failure."""
         async with self.lock:
             if not config.enabled or config.ready():
                 raise HTTPException(503, 'Palnik nie jest skonfigurowany w JARVIS-ie')
@@ -526,7 +527,7 @@ class Monitor:
             try:
                 sent = await send_heat(config, on, target, ramp, self.transport)
             except HTTPException as exc:
-                if not getattr(exc, 'unsure', False):
+                if not getattr(exc, 'unsure', False) and (on or not insist):
                     self._store(old)
                 raise  # otherwise nobody knows whether it arrived: what was written down stays
             if not on:

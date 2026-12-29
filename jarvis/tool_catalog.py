@@ -104,6 +104,11 @@ CATALOG = (
          'nazwa': {'type': 'STRING', 'description': 'Np. „światło w biurze”. Pomiń przy stanie wszystkich urządzeń.'},
          'wszystkie_swiatla': {'type': 'BOOLEAN', 'description': 'true tylko, gdy właściciel mówi o wszystkich światłach'}},
          'required': ['akcja']}},
+    {'name': 'warsztat', 'level': PHYSICAL, 'optional': True,
+     'description': 'Początek albo koniec dnia: „otwieramy warsztat”, „zamykamy na dziś”, „idę do domu”. Włącza albo wyłącza naraz światła, urządzenia i ogrzewanie '
+                    'ustawione przez właściciela. NIE rusza bramy; do samej bramy służy narzędzie brama. Powiedz zawsze wszystko z nie_wykonano i brama. '
+                    'Gdy brama nie jest zamknięta, zapytaj, czy ją zamknąć.',
+     'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['otworz', 'zamknij']}}, 'required': ['akcja']}},
     {'name': 'naucz_sie', 'level': NOTE, 'about': 'zasady',
      'description': 'Zapisuje zasadę zachowania podaną przez właściciela („od teraz…”, „zawsze…”). Obowiązuje od razu i w kolejnych rozmowach.',
      'parameters': {'type': 'OBJECT', 'properties': {'zasada': {'type': 'STRING', 'description': 'Jedno zdanie w trybie polecenia dla JARVIS-a'}},
