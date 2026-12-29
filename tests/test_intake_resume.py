@@ -1,0 +1,183 @@
+"""CL-104: an unfinished intake waits for the next conversation; an operation with an unknown result survives a restart."""
+import asyncio
+from contextlib import contextmanager
+import sqlite3
+
+import httpx
+import pytest
+
+from jarvis import intake_draft, intake_flow
+from jarvis.intake_journal import KEY as ROW
+from jarvis.intake_journal import StoredJournal
+from tests.test_intake_flow import JAN, JEEP, SAID, Talk, Workshop, lost
+from tests.test_intake_voice import DATA, END, SAVE, YES, talk
+
+SENT = intake_flow.Sent('33333333-3333-4333-8333-333333333333', 'a' * 64, 'gen_demo')
+HALF = {'klient': 'Jan Kowalski', 'marka': 'Jeep', 'rejestracja': 'PO1234A'}
+
+
+def run(scenario):
+    return asyncio.run(scenario)
+
+
+@pytest.fixture
+def store(tmp_path):
+    @contextmanager
+    def db():
+        c = sqlite3.connect(tmp_path / 'j.db')
+        try:
+            yield c
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()
+    with db() as c:
+        c.execute('CREATE TABLE device_config(id TEXT PRIMARY KEY, value TEXT NOT NULL, revision INTEGER NOT NULL, updated REAL NOT NULL)')
+    return db
+
+
+def test_the_journal_survives_and_holds_no_customer_data(store):
+    journal = StoredJournal(store)
+    journal.add(SENT)
+    journal.add(SENT)
+    assert StoredJournal(store).open() == [SENT]
+    with store() as c:
+        assert set(__import__('json').loads(c.execute('SELECT value FROM device_config').fetchone()[0])[0]) == {'operation_id', 'plan_sha256', 'generation'}
+    journal.remove('inna')
+    journal.remove(SENT.operation_id)
+    with store() as c:
+        assert journal.open() == [] and c.execute('SELECT COUNT(*) FROM device_config').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('text', ['{', '{}', '[1]', '[{"operation_id": "x"}]'])
+def test_an_unreadable_journal_stops_saving(store, text):
+    async def scenario():
+        server = Workshop([JAN], [JEEP])
+        talk_ = Talk(server, StoredJournal(store))
+        await talk_.intake.update(SAID)
+        with store() as c:
+            c.execute('INSERT INTO device_config VALUES(?,?,1,0)', (ROW, text))
+        with pytest.raises(ValueError):
+            await talk_.yes()
+        assert server.sent('/intake/commit') == []
+    run(scenario())
+
+
+def test_an_unknown_result_is_settled_after_a_restart(store):
+    async def scenario():
+        server = Workshop([JAN], [JEEP])
+        first = Talk(server, StoredJournal(store))
+        await first.intake.update(SAID)
+        lost(server, saved=True)
+        server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+        await first.yes()
+        later = Talk(server, StoredJournal(store))
+        assert (await later.intake.update({'klient': 'Ewa Nowak'}))['etap'] == 'nieznany_wynik'
+        del server.hooks['/operations/{operation_id}']
+        assert (await later.intake.update({'klient': 'Ewa Nowak'}))['poprzednie_przyjecia'][0]['zapisano_w_autologice'] is True
+        assert StoredJournal(store).open() == []
+    run(scenario())
+
+
+def test_an_entry_closed_by_the_owner_releases_the_same_conversation(store):
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), StoredJournal(store)
+        talk_ = Talk(server, journal)
+        await talk_.intake.update(SAID)
+        server.generation = 'gen_next'
+        assert (await talk_.yes())['etap'] == 'nieznany_wynik' and (await talk_.intake.update(SAID))['etap'] == 'nieznany_wynik'
+        journal.remove(talk_.intake.question)
+        assert (await talk_.intake.update({'przebieg': 1000}))['etap'] == 'potwierdz' and (await talk_.yes())['etap'] == 'zapisano'
+    run(scenario())
+
+
+def pair(server, parking, owner='owner'):
+    talk_ = Talk(server)
+    talk_.intake.attach(parking, owner)
+    return talk_
+
+
+def test_an_unfinished_intake_is_offered_once_and_resumed():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        first = pair(server, parking)
+        await first.intake.update(HALF)
+        await first.intake.close()
+        assert pair(server, parking, 'ktoś inny').intake.parking.waiting('ktoś inny') == []
+        second = pair(server, parking)
+        new = await second.intake.update({'klient': 'Ewa Nowak'})
+        assert new['odlozone_przyjecia'] == {'1': 'Jeep PO1234A'} and new['dane'] == {'klient': 'Ewa Nowak'}  # nothing mixed
+        assert 'odlozone_przyjecia' not in await second.intake.update({'marka': 'Audi'})
+        resumed = await second.intake.resume('1')
+        assert resumed['dane'] == HALF and resumed['pytanie'] == 'Co się dzieje z autem?'
+        assert [row['auto'] for row in parking.waiting('owner')] == ['Audi']   # the other one waits now
+        assert (await second.intake.update({k: SAID[k] for k in ('usterka', 'termin_diagnostyki')}))['etap'] == 'potwierdz'
+        assert (await second.yes())['etap'] == 'zapisano'
+        gone = await second.intake.resume('7')
+        assert gone['etap'] == 'wznow' and gone['odlozone_przyjecia'] == {'1': 'Audi'}
+        await second.intake.close()
+        assert len(parking.waiting('owner')) == 1   # an empty draft is not kept
+    run(scenario())
+
+
+def test_a_sent_intake_is_not_parked():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        talk_ = pair(server, parking)
+        await talk_.intake.update(SAID)
+        lost(server, saved=True)
+        server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+        await talk_.yes()
+        await talk_.intake.close()
+        assert parking.waiting('owner') == [] and len(talk_.intake.journal.open()) == 1
+    run(scenario())
+
+
+def test_closing_waits_for_a_save_in_progress():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        talk_ = pair(server, parking)
+        await talk_.intake.update(SAID)
+        saving = asyncio.create_task(talk_.yes())
+        await asyncio.sleep(0)
+        await talk_.intake.close()
+        assert (await saving)['etap'] == 'zapisano' and parking.waiting('owner') == [] and server.saved() == 1
+    run(scenario())
+
+
+def test_a_late_yes_after_closing_saves_nothing():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        talk_ = pair(server, parking)
+        await talk_.intake.update(SAID)
+        await talk_.intake.close()
+        assert (await talk_.yes())['etap'] == 'blad' and server.saved() == 0 and len(parking.waiting('owner')) == 1
+    run(scenario())
+
+
+def test_yes_does_not_confirm_a_resumed_intake_that_was_not_read():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        first = pair(server, parking)
+        await first.intake.update(SAID)
+        old = first.intake.question
+        await first.intake.close()
+        second = pair(server, parking)
+        await second.intake.update({'klient': 'Ewa Nowak'})
+        assert (await second.intake.resume('1'))['wymaga_potwierdzenia'] is True and second.intake.question != old
+        assert (await second.intake.confirm(old, 'turn_1', 'voice'))['etap'] == 'blad' and server.saved() == 0
+    run(scenario())
+
+
+def test_the_conversation_parks_what_was_dictated(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(intake_draft.Parking, 'park', lambda self, owner, draft: seen.append((owner, dict(draft.fields))) or True)
+    talk(tmp_path, [{'akcja': 'dane', **HALF}], [END])
+    assert len(seen) == 1 and seen[0][0] and seen[0][1] == HALF
+
+
+def test_resuming_by_voice_with_other_data_at_once_is_refused(tmp_path):
+    server, script, _ = talk(tmp_path, [{'akcja': 'dane', 'wznow': '1', 'klient': 'Ewa'}], [{'akcja': 'zapisz', 'wznow': '1'}], [END])
+    assert script.answers[0]['blad'].startswith('Najpierw') and script.answers[1]['etap'] == 'wznow' and server.saved() == 0

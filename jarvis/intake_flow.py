@@ -84,6 +84,9 @@ class Intake:
         self.customer = self.vehicle = None   # candidate from the database, NEW, or None: not settled
         self.bay = None                       # name asked for by the owner
         self.options, self.counter = {}, 0
+        self.parking = self.owner = None      # where an unfinished intake waits for the next conversation
+        self.saving, self.closed = set(), False
+        self.waiting, self.told = {}, False   # number said to the owner → parked draft
         self.preview = None
         self.mine = None                      # sent by this conversation, result not known here yet
         self.last = None                      # the last saved intake, to answer a repeated "zapisz"
@@ -91,9 +94,46 @@ class Intake:
 
     # ------------------------------------------------------------------ what the model may call
 
+    def attach(self, parking, owner):
+        self.parking, self.owner = parking, owner
+        return self
+
+    async def close(self):
+        """The conversation is over. A save in progress is finished first; an unfinished dictation waits for its owner."""
+        if self.saving:
+            await asyncio.wait(set(self.saving))
+        self.closed = True
+        async with self.lock:
+            # one that was sent is not parked: its fate is settled through the journal, a copy could become a duplicate
+            if self.parking is not None and self.mine is None:
+                self.parking.park(self.owner, self.draft)
+
+    def _offer(self, result):
+        """Mention unfinished intakes of earlier conversations once, without mixing them with this one."""
+        if self.parking is None or self.told or result.get('wymaga_potwierdzenia'):
+            return result
+        rows, self.told = self.parking.waiting(self.owner), True
+        self.waiting = {str(number): row['id'] for number, row in enumerate(rows, 1)}
+        return {**result, 'odlozone_przyjecia': {str(number): row['auto'] for number, row in enumerate(rows, 1)}} if rows else result
+
+    async def resume(self, number):
+        """Take over a parked intake. The one dictated now, if any, is parked in exchange."""
+        async with self.lock:
+            blocked = await self._unsettled()
+            if blocked:
+                return self._with_earlier(blocked)
+            draft = self.parking.take(self.owner, self.waiting.pop(number, None)) if self.parking is not None else None
+            if draft is None:
+                self.told = False
+                return self._with_earlier(self._offer(self._reply('wznow', 'Tego odłożonego przyjęcia już nie ma.')))
+            self.parking.park(self.owner, self.draft)
+            self._reset()
+            self.draft, self.told = draft, False
+            return self._with_earlier(await self._next())
+
     async def update(self, changes=None, *, choice=None, bay=None):
         """Apply dictated data or a choice, then look things up and return the next question or the summary to read."""
-        return self._with_earlier(await self._update(changes, choice, bay))
+        return self._with_earlier(self._offer(await self._update(changes, choice, bay)))
 
     async def _update(self, changes, choice, bay):
         async with self.lock:
@@ -150,7 +190,11 @@ class Intake:
 
     async def confirm(self, question, turn_id, channel):
         """The owner said "tak" to ``question``. A lost connection or a timeout of the caller does not stop the work half-way."""
+        if self.closed:  # the draft already waits for another conversation
+            return self._reply('blad', 'Ta rozmowa jest już zakończona.')
         work = asyncio.ensure_future(self._confirm(question, turn_id, channel))
+        self.saving.add(work)
+        work.add_done_callback(self.saving.discard)
         try:
             return self._with_earlier(await asyncio.shield(work))
         except asyncio.CancelledError:
@@ -190,8 +234,9 @@ class Intake:
         """An operation whose fate is unknown blocks everything else, also in other conversations: a second intake could be
         a duplicate. One of another conversation that was saved is reported next to the answer, not instead of it."""
         rows = self.journal.open()
-        if self.mine is not None and self.mine not in rows:
-            rows.append(self.mine)  # another conversation has settled it, but this one still holds its draft
+        elsewhere = self.mine is not None and self.mine not in rows  # settled by another conversation or by the owner himself
+        if elsewhere:
+            rows.append(self.mine)  # this conversation still holds its draft
         for sent in rows:
             if sent.operation_id == skip:
                 continue
@@ -202,7 +247,7 @@ class Intake:
                     return result
                 self.earlier.append(result)
                 continue
-            if outcome.state == 'expired':
+            if outcome.state == 'expired' or elsewhere and sent == self.mine:
                 self.journal.remove(sent.operation_id)
                 if sent == self.mine:
                     self.mine = self.preview = None

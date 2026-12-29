@@ -15,7 +15,7 @@ Właściciel wszystkich zadań: Claude, zastępca i recenzent: ChatGPT. Prioryte
 | CL-106 | `jarvis/owner_proof.py`, `live_voice.py` | kontrakt GPT-103 | Zapis niemożliwy bez wypowiedzi właściciela po prośbie o potwierdzenie; ponowienie nie wykonuje drugi raz | W TOKU: podpisany dowód gotowy (PR #18); podłączony do rozmowy w `feature/cl-104-glos` |
 | CL-102 | `jarvis/tool_catalog.py` | kontrakt GPT-103 | Jeden opis narzędzia: schemat argumentów, poziom ryzyka, zakres uprawnień | GOTOWE DO RECENZJI; narzędzia zapisu po GPT-104 |
 | CL-103 | `jarvis/bridge.py` | GPT-103, do prób na żywo GPT-102/104 | Testy kontraktu na przykładach z GPT-103, błędy i powtórzenia | GOTOWE DO RECENZJI (PR #19); próby na żywo po GPT-104 |
-| CL-104 | `jarvis/intake_draft.py`, `jarvis/intake_flow.py`, `live_voice.py` | CL-103, CL-106 | Przyjęcie auta w kilku krokach, wznowienie po częściowym błędzie, odwołanie w trakcie | W TOKU: szkic (PR #15) i przebieg przyjęcia (gałąź `feature/cl-104-rozmowa`) do recenzji; podłączenie do rozmowy (gałąź `feature/cl-104-glos`) do recenzji; zostają ustawienia, parowanie, trwały dziennik i wznawianie szkicu |
+| CL-104 | `jarvis/intake_draft.py`, `jarvis/intake_flow.py`, `live_voice.py` | CL-103, CL-106 | Przyjęcie auta w kilku krokach, wznowienie po częściowym błędzie, odwołanie w trakcie | W TOKU: szkic (PR #15) i przebieg przyjęcia (gałąź `feature/cl-104-rozmowa`) do recenzji; podłączenie do rozmowy (gałąź `feature/cl-104-glos`) do recenzji; wznawianie i trwały dziennik (gałąź `feature/cl-104-wznawianie`) do recenzji; zostają ustawienia i parowanie |
 
 Gałąź: `feature/cl-1-fundamenty`. Wyniki testów i ograniczenia: wpis w `README.md`.
 

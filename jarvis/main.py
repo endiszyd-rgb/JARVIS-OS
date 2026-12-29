@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -1531,6 +1531,8 @@ def create_app(db_path=None, api_key=None):
         pointer.numbers_from=source
         return pointer
 
+    app.state.intake_parking=intake_draft.Parking()
+    app.state.intake_journal=intake_journal.StoredJournal(db)
     app.state.intake_factory=None   # (session id) -> intake_flow.Intake for one conversation; set once AutoLogika Bridge is paired
     def live_tools(key,pointer,intake=None):
         def changed(turn):
@@ -1824,12 +1826,15 @@ def create_app(db_path=None, api_key=None):
             approved=live_voice.approval.get()   # (turn, the exact question answered), given only by Session
             result=None
             if action=='odwolaj': result=await intake.cancel()
+            elif args.get('wznow'):
+                if set(args)-{'akcja','wznow','potwierdzone'}: return {'blad':'Najpierw samo wznów, potem przekaż nowe dane.'}
+                result=await intake.resume(args['wznow'])
             elif action=='dane' or set(args)-{'akcja'}:
                 changes={k:v for k,v in args.items() if k in intake_draft.CHECKS}
                 if args.get('usun') in intake_draft.CHECKS: changes[args['usun']]=None
                 result=await intake.update(changes,choice=args.get('wybor'),bay='' if args.get('usun')=='stanowisko' else args.get('stanowisko'))
             # data sent along with "zapisz": the same as already read may be saved, anything new is read first
-            if action=='zapisz' and (result is None or approved and intake.question==approved[1] and result.get('wymaga_potwierdzenia')):
+            if action=='zapisz' and not args.get('wznow') and (result is None or approved and intake.question==approved[1] and result.get('wymaga_potwierdzenia')):
                 result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
             if result.get('wymaga_potwierdzenia'):
                 result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
@@ -1992,13 +1997,13 @@ def create_app(db_path=None, api_key=None):
             session_id=str(uuid.uuid4())
             live_sessions.add(session_id)
             provider=app.state.live_provider_factory(config)
-            session=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
+            session=intake=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
             try:
                 facts=await live_facts() if greet else {}
                 pointer=await run_in_threadpool(start_order_pointer)
                 memory=await run_in_threadpool(live_memory_context,config,pointer)
                 intake=app.state.intake_factory(session_id) if app.state.intake_factory else None
-                if intake is not None: provider.optional_tools=('przyjecie_auta',)
+                if intake is not None: intake.attach(app.state.intake_parking,principal.id); provider.optional_tools=('przyjecie_auta',)
                 await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
                 max_seconds=config.max_minutes*60
                 session=live_voice.Session(provider,live_tools('live:'+session_id,pointer,intake),send_client,10**9 if continuous else max_seconds,
@@ -2047,6 +2052,10 @@ def create_app(db_path=None, api_key=None):
             finally:
                 live_sessions.discard(session_id)
                 await provider.close()
+                if intake is not None:
+                    closing_job=asyncio.create_task(intake.close())   # waits for a save in progress, which may outlast the client
+                    summary_jobs.add(closing_job); closing_job.add_done_callback(summary_jobs.discard)
+                    await asyncio.wait({closing_job},timeout=1)
                 summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
                 await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,'reason':why,**summary})
                 def count():

@@ -56,6 +56,7 @@ CATALOG = (
     {'name': 'przyjecie_auta', 'level': WORKSHOP, 'free': ('dane', 'odwolaj'), 'confirm': SPOKEN, 'confirms': 'zapisz', 'siri': False, 'optional': True,
      'description': 'Przyjęcie auta do warsztatu w AutoLogice: nowe zlecenie z terminem diagnostyki. Akcja "dane": przekaż od razu wszystko, co właściciel właśnie podał '
                     'albo poprawił, i zadaj mu pytanie z wyniku. Gdy wynik ma wymaga_potwierdzenia, przeczytaj całe to pytanie słowo w słowo i czekaj na odpowiedź. '
+                    'Gdy wynik ma odlozone_przyjecia, zapytaj raz, czy dokończyć któreś z nich. '
                     'Akcja "zapisz": dopiero po jego „tak”. Mów „zapisane” tylko, gdy zapisano_w_autologice=true. Niczego nie dopowiadaj ani nie zgaduj.',
      'parameters': {'type': 'OBJECT', 'properties': {
          'akcja': {'type': 'STRING', 'enum': ['dane', 'zapisz', 'odwolaj']},
@@ -66,6 +67,7 @@ CATALOG = (
          'termin_diagnostyki': {'type': 'STRING', 'description': 'RRRR-MM-DD GG:MM, czas polski'},
          'stanowisko': {'type': 'STRING', 'description': 'Tylko gdy właściciel je wskazał'},
          'wybor': {'type': 'STRING', 'description': 'Numer pozycji z do_wyboru, którą wskazał właściciel'},
+         'wznow': {'type': 'STRING', 'description': 'Numer z odlozone_przyjecia, które właściciel chce dokończyć'},
          'usun': {'type': 'STRING', 'enum': ['klient', 'telefon', 'marka', 'model', 'rejestracja', 'vin', 'przebieg', 'usterka', 'termin_diagnostyki', 'stanowisko'],
                   'description': 'Pole, które właściciel kazał usunąć'}},
          'required': ['akcja']}},

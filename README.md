@@ -1,3 +1,14 @@
+## Niewydane — wznawianie przyjęcia i trwały dziennik, CL-104 (2026-12-29)
+
+- Niedokończone przyjęcie czeka 2 godziny na następną rozmowę tego samego właściciela. JARVIS raz pyta, czy je dokończyć, i nie miesza go z nowo dyktowanym autem. Podsumowanie trzeba potwierdzić od nowa.
+- Wysłane operacje o nieznanym wyniku zostają w bazie JARVIS-a (`jarvis/intake_journal.py`), więc blokada dubla działa także po restarcie. Zapisane są tylko identyfikatory i skrót, bez danych klienta. Nieczytelny wpis zatrzymuje zapis.
+- Zakończenie rozmowy czeka na trwający zapis. Spóźnione „tak” po jej końcu niczego nie zapisuje.
+- Nadal ukryte do czasu parowania z AutoLogiką.
+
+Wykonane kontrole: `pytest -q` **1524 PASS / 78 skip**, w tym `tests/test_intake_resume.py` (14).
+
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. Odłożone szkice są tylko w pamięci: restart JARVIS-a je usuwa. Przyjęcia wysłanego z nieznanym wynikiem nie da się wznowić w innej rozmowie; jeśli się nie zapisało, trzeba je podyktować od nowa. Przycisku „sprawdziłem” jeszcze nie ma.
+
 ## Niewydane — przyjęcie auta w rozmowie głosowej, CL-104 (2026-12-29)
 
 - Nowe narzędzie `przyjecie_auta`: model przekazuje dyktowane dane, zadaje pytania i czyta podsumowanie. Zapisać może tylko wyraźne „tak” właściciela na ostatnio odczytane pytanie. Kontrola „tak” z bramy jest teraz wspólna: „tak” dla bramy nie zapisze auta i odwrotnie.
@@ -6,14 +17,14 @@
 
 Wykonane kontrole: `pytest -q` **1510 PASS / 78 skip**, w tym `tests/test_intake_voice.py` (20) przez prawdziwy WebSocket JARVIS-a, z udawanym modelem i atrapą AutoLogiki.
 
-Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie sprawdza, czy model przeczytał podsumowanie słowo w słowo. Niedokończone przyjęcie przepada po zakończeniu rozmowy, także po ciszy w trybie czuwania.
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie sprawdza, czy model przeczytał podsumowanie słowo w słowo.
 
 ## Niewydane — przyjęcie auta do AutoLogiki krok po kroku, CL-104 (2026-12-29)
 
 - `jarvis/intake_flow.py` łączy szkic przyjęcia, klienta Bridge i podpisane potwierdzenie. Szuka auta i klienta w bazie, wybiera pierwsze wolne stanowisko, czyta podsumowanie i zapisuje dopiero po „tak” właściciela na to konkretne pytanie.
 - Kilku podobnych klientów, inne auto pod tą rejestracją albo auto przypisane do kogoś innego to pytanie do właściciela, nigdy domysł. Każda poprawka unieważnia wcześniejsze pytanie.
 - „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
-- Brakuje jeszcze ustawień, parowania i trwałego dziennika.
+- Brakuje jeszcze ustawień i parowania.
 
 Wykonane kontrole: `pytest -q` **1486 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (41) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 
