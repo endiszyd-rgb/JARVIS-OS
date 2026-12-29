@@ -14,7 +14,7 @@ const STATE = {
 const overview = (changes: Record<string, unknown> = {}) => ({
   configured: true, name: 'Palnik warsztatu', online: true, last_seen: 1800000000, error: '', state: STATE, alarms: [],
   summary: 'Palnik: stop, w warsztacie 14,2 °C, ogrzewanie wyłączone.', events: [], limits: { min: 5, max: 28 },
-  next_schedule: { day: 'poniedziałek', time: '06:30', on: true, target: 18 }, schedule: { enabled: true, entries: [] }, ...changes,
+  next_schedule: { day: 'poniedziałek', time: '06:30', on: true, target: 18 }, schedule: { enabled: true, entries: [] }, timer: null, paused_until: null, ...changes,
 })
 const history = { points: [
   { ts: 1800000000, room: 14, setpoint: 14, target: 18, power: 0, state: 0 },
@@ -103,4 +103,44 @@ it('saves the burner address, token and a schedule entry', async () => {
   expect(screen.getByLabelText('Token z panelu palnika')).toHaveValue('••••••••')
   await user.click(screen.getByRole('button', { name: 'Sprawdź połączenie' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Palnik nie odpowiada (http://palnik.local): ConnectError')
+})
+
+it('heats for a while and shows when it ends', async () => {
+  let state: Record<string, unknown> = {}
+  const posts: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+    const url = String(input)
+    if (url.includes('/heating/history')) return json(history)
+    if (url.endsWith('/heating/heat')) { posts.push(JSON.parse(String(options.body))); state = { timer: { until: 1800007200, after_target: null } }; return json({ message: 'ok' }) }
+    return json(overview(state))
+  }))
+  const user = userEvent.setup()
+  render(<HeatingPanel credential="k" onUnauthorized={vi.fn()} />)
+  await user.selectOptions(await screen.findByLabelText('Jak długo'), '120')
+  await user.click(screen.getByRole('button', { name: 'Grzej do 18,0 °C' }))
+  expect(await screen.findByText(/Grzanie na czas do/)).toBeInTheDocument()
+  expect(posts).toEqual([{ on: true, target: 18, minutes: 120 }])
+})
+
+it('pauses the schedule and resumes it; a worker only sees it', async () => {
+  let state: Record<string, unknown> = {}
+  const puts: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+    const url = String(input)
+    if (url.includes('/heating/history')) return json(history)
+    if (url.endsWith('/heating/pause')) { const body = JSON.parse(String(options.body)); puts.push(body); state = { paused_until: body.resume_on ? 1800100000 : null }; return json({ message: 'ok' }) }
+    return json(overview(state))
+  }))
+  const user = userEvent.setup()
+  const view = render(<HeatingPanel credential="k" onUnauthorized={vi.fn()} />)
+  await user.type(await screen.findByLabelText('Wolne, grzej znów od'), '2099-01-07')
+  await user.click(screen.getByRole('button', { name: 'Wstrzymaj harmonogram' }))
+  await user.click(await screen.findByRole('button', { name: 'Wznów teraz' }))
+  expect(await screen.findByLabelText('Wolne, grzej znów od')).toBeInTheDocument()
+  expect(puts).toEqual([{ resume_on: '2099-01-07' }, { resume_on: null }])
+  state = { paused_until: 1800100000 }
+  view.unmount()
+  render(<HeatingPanel credential="k" onUnauthorized={vi.fn()} owner={false} />)
+  expect(await screen.findByText(/Harmonogram nie grzeje do/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Wznów teraz' })).not.toBeInTheDocument()
 })

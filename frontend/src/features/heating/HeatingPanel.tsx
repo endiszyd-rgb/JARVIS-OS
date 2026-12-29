@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BellOff, Check, CircleAlert, Flame, Minus, Plus, Power, RefreshCw, Settings2, Thermometer } from 'lucide-react'
 import { ApiError } from '../../api'
-import { acknowledgeAlarms, degrees, readHeating, readHistory, sendHeat } from './api'
+import { acknowledgeAlarms, degrees, readHeating, pauseSchedule, readHistory, sendHeat } from './api'
 import type { HeatingOverview, HistoryPoint } from './api'
 import './heating.css'
 
 interface Props { credential: string; onUnauthorized: () => void; owner?: boolean }
-const message = (error: unknown) => error instanceof ApiError ? (error.detail && error.status === 502 ? error.detail : error.message) : 'Nie udało się wykonać żądania.'
+const message = (error: unknown) => error instanceof ApiError ? (error.detail && (error.status === 502 || error.status === 503 || error.status === 422) ? error.detail : error.message) : 'Nie udało się wykonać żądania.'
 const RAMPS: [string, string][] = [['', 'jak w palniku'], ['0', 'od razu'], ['30', '30 min'], ['60', '1 h'], ['120', '2 h']]
+const DURATIONS: [string, string][] = [['', 'bez końca'], ['30', '30 min'], ['60', '1 h'], ['120', '2 h'], ['180', '3 h'], ['240', '4 h'], ['480', '8 h']]
+const dayText = (ts: number) => new Date(ts * 1000).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' })
+const isoDay = (offset: number) => { const day = new Date(); day.setDate(day.getDate() + offset); return new Intl.DateTimeFormat('sv-SE').format(day) }
 const time = (ts: number) => new Date(ts * 1000).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
 export function HeatingPanel(props: Props) { return <HeatingWorkspace key={props.credential} {...props} /> }
@@ -17,6 +20,8 @@ function HeatingWorkspace({ credential, onUnauthorized, owner = true }: Props) {
   const [points, setPoints] = useState<HistoryPoint[]>([])
   const [target, setTarget] = useState<number | null>(null)
   const [ramp, setRamp] = useState('')
+  const [minutes, setMinutes] = useState('')
+  const [resumeOn, setResumeOn] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -47,11 +52,17 @@ function HeatingWorkspace({ credential, onUnauthorized, owner = true }: Props) {
     setBusy(true); setError(null); setNotice(null)
     const controller = new AbortController()
     try {
-      const body = on ? { on, target: target ?? 18, ...(ramp !== '' ? { ramp: Number(ramp) } : {}) } : { on }
+      const body = on ? { on, target: target ?? 18, ...(ramp !== '' ? { ramp: Number(ramp) } : {}), ...(minutes !== '' ? { minutes: Number(minutes) } : {}) } : { on }
       const result = await sendHeat(credential, controller.signal, body)
       setNotice(result.message)
       await load(controller.signal, true)
     } catch (failure) { fail(failure) } finally { setBusy(false) }
+  }
+  async function pause(value: string | null) {
+    setBusy(true); setError(null); setNotice(null)
+    const controller = new AbortController()
+    try { setNotice((await pauseSchedule(credential, controller.signal, value)).message); setResumeOn(''); await load(controller.signal) }
+    catch (failure) { fail(failure) } finally { setBusy(false) }
   }
   async function hideAlarms() {
     try { await acknowledgeAlarms(credential, new AbortController().signal); await load(new AbortController().signal) } catch (failure) { fail(failure) }
@@ -104,12 +115,20 @@ function HeatingWorkspace({ credential, onUnauthorized, owner = true }: Props) {
         </div>
         <label className="heating-ramp">Dojście
           <select value={ramp} disabled={busy} onChange={event => setRamp(event.target.value)}>{RAMPS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="heating-ramp">Jak długo
+          <select value={minutes} disabled={busy} onChange={event => setMinutes(event.target.value)}>{DURATIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <div className="gate-actions">
           <button type="button" className="button primary" disabled={busy || !data.online} onClick={() => { void heat(true) }}><Flame aria-hidden="true" />Grzej do {degrees(target)}</button>
           <button type="button" className="button secondary" disabled={busy || !data.online} onClick={() => { void heat(false) }}><Power aria-hidden="true" />Wyłącz ogrzewanie</button>
         </div>
       </div>
+      {data.timer && <p className="gate-caption"><strong>Grzanie na czas do {time(data.timer.until)}</strong>, potem {data.timer.after_target === null ? 'wyłączenie' : 'z powrotem ' + degrees(data.timer.after_target)}.</p>}
       {data.next_schedule && <p className="gate-caption">Harmonogram: {data.next_schedule.day} {data.next_schedule.time} — {data.next_schedule.on ? 'grzanie do ' + degrees(data.next_schedule.target) : 'wyłączenie'}.</p>}
+      {data.schedule.enabled && (data.paused_until
+        ? <p className="gate-caption"><strong>Harmonogram nie grzeje do: {dayText(data.paused_until)}.</strong> Wyłączanie działa. {owner && <button type="button" className="button subtle" disabled={busy} onClick={() => { void pause(null) }}>Wznów teraz</button>}</p>
+        : owner && <div className="heating-pause"><label className="heating-ramp">Wolne, grzej znów od
+          <input type="date" value={resumeOn} min={isoDay(1)} max={isoDay(60)} disabled={busy} onChange={event => setResumeOn(event.target.value)} /></label>
+          <button type="button" className="button subtle" disabled={busy || !resumeOn} onClick={() => { void pause(resumeOn) }}>Wstrzymaj harmonogram</button></div>)}
       <p className="gate-caption">Palnik pracuje sam według ostatniej nastawy także bez JARVIS-a. Bezpieczeństwo (płomień, temperatury, STB) pilnuje sterownik palnika.</p>
     </section>
 

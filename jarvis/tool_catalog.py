@@ -86,12 +86,15 @@ CATALOG = (
     {'name': 'stan_systemu', 'level': READ,
      'description': 'Stan usług JARVIS-a: brama, AutoLogika, kamery, ogrzewanie, wyszukiwanie w internecie, pamięć.'},
     {'name': 'ogrzewanie', 'level': PHYSICAL, 'free': ('stan',), 'silentable': True,
-     'description': 'Ogrzewanie warsztatu (palnik): stan i temperatura w warsztacie, ustawienie zadanej temperatury albo wyłączenie. '
+     'description': 'Ogrzewanie warsztatu (palnik): stan i temperatura w warsztacie, ustawienie zadanej temperatury (także na określony czas), wyłączenie, '
+                    'wstrzymanie harmonogramu (np. urlop) i jego wznowienie. '
                     'Awarii palnika nie da się skasować zdalnie — tylko na panelu palnika.',
      'parameters': {'type': 'OBJECT', 'properties': {
-         'akcja': {'type': 'STRING', 'enum': ['stan', 'ustaw', 'wylacz']},
+         'akcja': {'type': 'STRING', 'enum': ['stan', 'ustaw', 'wylacz', 'wstrzymaj_harmonogram', 'wznow_harmonogram']},
          'temperatura': {'type': 'NUMBER', 'description': 'Zadana temperatura warsztatu w °C (5–28), dla akcji ustaw'},
-         'czas_dojscia_min': {'type': 'INTEGER', 'description': 'Opcjonalnie: w ile minut dojść do temperatury'}},
+         'czas_dojscia_min': {'type': 'INTEGER', 'description': 'Opcjonalnie: w ile minut dojść do temperatury'},
+         'na_ile_min': {'type': 'INTEGER', 'description': 'Tylko gdy właściciel powie, jak długo grzać: ile minut (15–720). Potem palnik wraca do poprzedniego stanu'},
+         'wznow_od': {'type': 'STRING', 'description': 'Dla wstrzymaj_harmonogram: pierwszy dzień, w którym harmonogram ma znów grzać, RRRR-MM-DD'}},
          'required': ['akcja']}},
     {'name': 'wlacznik', 'level': PHYSICAL, 'free': ('stan',), 'confirm': SPOKEN, 'approval': True, 'silentable': True, 'optional': True,
      'description': 'Światła, gniazdka i komputery dodane przez właściciela: stan, włączenie, wyłączenie. Podaj nazwę tak, jak ją powiedział. '

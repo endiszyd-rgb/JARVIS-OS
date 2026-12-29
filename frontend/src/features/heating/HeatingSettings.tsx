@@ -91,7 +91,7 @@ export function HeatingSettings({ credential, onUnauthorized }: { credential: st
         <button type="button" className="icon-button" aria-label={'Usuń wpis ' + (index + 1)} disabled={busy} onClick={() => set({ schedule: draft.schedule.filter((_, i) => i !== index) })}><Trash2 aria-hidden="true" /></button>
       </div>)}
       <button type="button" className="button subtle" disabled={busy || draft.schedule.length >= 24} onClick={() => set({ schedule: [...draft.schedule, { id: newId(), days: ['pn', 'wt', 'sr', 'cz', 'pt'], time: '06:30', on: true, target: 18, ramp: null }] })}><Plus aria-hidden="true" />Dodaj wpis</button>
-      <p className="gate-caption">Gdy Raspberry jest wyłączone, harmonogram nie działa — palnik trzyma wtedy ostatnią nastawę.</p>
+      <p className="gate-caption">Gdy Raspberry jest wyłączone, palnik trzyma ostatnią nastawę. Pominięte wyłączenie JARVIS nadrobi po starcie, pominiętego włączenia nie.</p>
     </fieldset>
 
     <div className="gate-actions">

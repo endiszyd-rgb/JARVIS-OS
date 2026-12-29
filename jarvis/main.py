@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .autologika import AUDITED_COMMIT, capabilities as autologika_capabilities
 from . import autologika as autologika_live
-from datetime import datetime
+from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
@@ -1850,16 +1850,26 @@ def create_app(db_path=None, api_key=None):
                     target=args.get('temperatura')
                     ramp=args.get('czas_dojscia_min')
                     if isinstance(ramp,float) and ramp.is_integer(): ramp=int(ramp)
-                    _,message=await burner_heat(True,target,ramp,'voice')
+                    minutes=args.get('na_ile_min')
+                    if isinstance(minutes,float) and minutes.is_integer(): minutes=int(minutes)
+                    _,message=await burner_heat(True,target,ramp,'voice',minutes)
                 elif action=='wylacz':
                     _,message=await burner_heat(False,None,None,'voice')
                 elif action=='stan':
                     await burner_monitor.poll_once(config); message=None
+                elif action in ('wstrzymaj_harmonogram','wznow_harmonogram'):
+                    if not config.schedule_enabled: return {'blad':'Harmonogram ogrzewania jest wyłączony w ustawieniach'}
+                    try: day=date.fromisoformat(str(args.get('wznow_od') or '')) if action=='wstrzymaj_harmonogram' else None
+                    except ValueError: return {'blad':'Zapytaj, od którego dnia harmonogram ma znów grzać'}
+                    async with burner_monitor.lock: message=heating_pause(day,'voice')
+                    return {'wykonano':message,'stan':burner_monitor.snapshot(config)['summary']}
                 else: return {'blad':'Nieznana akcja ogrzewania'}
             except HTTPException as exc: return {'blad':str(exc.detail)[:200]}
             if message: await burner_monitor.poll_once(config)   # answer with the burner's state after the command
             snapshot=burner_monitor.snapshot(config)
             result={'stan':snapshot['summary']}
+            if snapshot['timer']: result['grzanie_na_czas_do']=f"{datetime.fromtimestamp(snapshot['timer']['until'],burner.TZ):%d.%m %H:%M}"
+            if snapshot['paused_until']: result['harmonogram_nie_grzeje_do']=f"{datetime.fromtimestamp(snapshot['paused_until'],burner.TZ):%d.%m}"
             if message: result['wykonano']=message+' (palnik przyjął polecenie; dojście do temperatury trwa)'
             if snapshot['alarms']: result['alarmy']=[a['message'] for a in snapshot['alarms']]
             return result
@@ -2214,6 +2224,10 @@ def create_app(db_path=None, api_key=None):
         on:bool=Field(strict=True)
         target:float|None=Field(default=None,ge=burner.TARGET_MIN,le=burner.TARGET_MAX,strict=True)
         ramp:int|None=Field(default=None,ge=0,le=600,strict=True)
+        minutes:int|None=Field(default=None,ge=burner.TIMER_MIN,le=burner.TIMER_MAX,strict=True)
+
+    class HeatingPause(Strict):
+        resume_on:date|None
 
     def burner_config():
         with db() as c: config,_=burner.load(c)
@@ -2222,17 +2236,33 @@ def create_app(db_path=None, api_key=None):
     burner_monitor=burner.Monitor(db,audit)
     app.state.burner_monitor=burner_monitor
 
-    async def burner_heat(on,target,ramp,source):
+    async def burner_heat(on,target,ramp,source,minutes=None):
         config=burner_config()
-        sent=await burner.send_heat(config,on,target,ramp,burner_monitor.transport)
+        sent,plan=await burner_monitor.command(config,on,target,ramp,minutes)
         if on and 'target' in sent: message=f"Ogrzewanie do {sent['target']:.1f} °C".replace('.',',')
         else: message='Ogrzewanie włączone' if on else 'Ogrzewanie wyłączone'
         if on and 'ramp' in sent: message+=f", dojście {sent['ramp']} min"
+        if plan.until is not None:
+            message+=f", do {datetime.fromtimestamp(plan.until,burner.TZ):%H:%M}, potem "+(f"z powrotem {plan.after_target:.1f} °C".replace('.',',') if plan.after_on else 'wyłączę')
         with db() as c:
-            burner.add_event(c,'polecenie',message,source)
-            audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'source':source})
+            burner.add_event(c,'polecenie',message,source,now=burner_monitor.clock())
+            audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'minutes':minutes,'source':source})
         burner_monitor.wake.set()   # read the new state right away
         return sent,message
+
+    def heating_pause(resume_on,source):
+        until=None
+        if resume_on is not None:
+            now=datetime.fromtimestamp(burner_monitor.clock(),burner.TZ)
+            if not 1<=(resume_on-now.date()).days<=burner.PAUSE_DAYS:
+                raise HTTPException(422,f'Podaj dzień od jutra, najdalej za {burner.PAUSE_DAYS} dni')
+            until=datetime(resume_on.year,resume_on.month,resume_on.day,tzinfo=burner.TZ).timestamp()
+        burner_monitor.pause(until)
+        message=f'Harmonogram nie włączy ogrzewania do {resume_on:%d.%m}, wyłączanie działa' if until else 'Harmonogram znów włącza ogrzewanie'
+        with db() as c:
+            burner.add_event(c,'harmonogram',message,source,now=burner_monitor.clock())
+            audit(c,'burner.schedule_paused',{'resume_on':str(resume_on) if until else None,'source':source})
+        return message
 
     # ---- Lights, sockets and computers added by the owner (CL-304) ----
     class SwitchesUpdate(Strict):
@@ -2331,8 +2361,13 @@ def create_app(db_path=None, api_key=None):
 
     @api.post('/heating/heat')
     async def heating_heat(body:BurnerHeat,principal=Depends(require('heating:control'))):
-        sent,message=await burner_heat(body.on,body.target,body.ramp,'panel:'+principal.id[:24])
+        sent,message=await burner_heat(body.on,body.target,body.ramp,'panel:'+principal.id[:24],body.minutes)
         return {'sent':sent,'message':message}
+
+    @api.put('/heating/pause',dependencies=[Depends(auth)])
+    async def heating_pause_write(body:HeatingPause):
+        async with burner_monitor.lock: message=heating_pause(body.resume_on,'panel')
+        return {'message':message}
 
     @api.get('/heating/history',dependencies=[Depends(require('heating:control'))])
     def heating_history(hours:int=Query(24,ge=1,le=burner.HISTORY_DAYS*24)):
