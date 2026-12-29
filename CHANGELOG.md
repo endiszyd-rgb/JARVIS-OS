@@ -18,6 +18,28 @@ Wykonane kontrole: `pytest -q` **1264 PASS / 78 skip** (`tests/test_gate_confirm
 
 Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcji Gemini (do 1,5 s oczekiwania), więc w hałasie JARVIS może zapytać drugi raz. To nie jest rozpoznanie głosu właściciela. „Stop” czeka na polecenie właśnie wysyłane do sterownika (do limitu czasu sterownika, kilkanaście sekund). Do awaryjnego zatrzymania służy pilot lub przycisk. „Czas ruchu” trzeba ustawić na prawdziwy czas otwierania (domyślnie 15 s), bo za długi pozwoliłby uruchomić bramę, która już stanęła. JARVIS nie widzi, że ktoś zatrzymał ją pilotem.
 
+## Niewydane — klient AutoLogika Bridge, CL-103 (2026-12-28)
+
+- `jarvis/bridge.py`: klient API Bridge v1 według kontraktu GPT-103 (kopia zatwierdzonego OpenAPI: `docs/contracts/bridge-v1.openapi.json`, commit `06d6182`). Rozpoznanie właściwego warsztatu, wyszukiwanie klienta i auta, stanowiska, wolny termin, podgląd przyjęcia, zapis i sprawdzenie wyniku.
+- „Zapisane” wynika wyłącznie z odczytanego potwierdzenia zgodnego z operacją, treścią, warsztatem i stanem bazy. Po utraconej odpowiedzi klient pyta o wynik tej samej operacji i nie wysyła jej drugi raz; gdy nie da się go ustalić, zwraca „nie wiadomo”.
+- Podgląd jest odrzucany, jeśli skrót, plan albo tekst do odczytania różni się od podanych danych. Klucz urządzenia i dowód nie trafiają do błędów. Bez szyfrowania łączy się tylko z tym samym komputerem albo w trybie laboratoryjnym.
+- **Niepodłączone**: brak ustawień, parowania i narzędzia dla modelu. Dotychczasowe połączenie tylko do odczytu działa bez zmian.
+
+Wykonane kontrole: `pytest -q` **1275 PASS / 78 skip**, w tym `tests/test_bridge.py` (67): atrapa serwera sprawdza każde żądanie i odpowiedź schematem z kontraktu oraz podpis dowodu.
+
+Ograniczenia: NOT_RUN z prawdziwym Bridge (GPT-102/GPT-104 jeszcze nie istnieją). Atrapa nie sprawdza transakcji ani bazy AutoLogiki. Przypięcie certyfikatu przy parowaniu do zrobienia.
+
+## Niewydane — podpisane potwierdzenie właściciela, część CL-106 (2026-12-28)
+
+- `jarvis/owner_proof.py`: wystawianie i wzorcowe sprawdzanie dowodu potwierdzenia według kontraktu GPT-103 (Ed25519, ważność do 60 s, związany z operacją, treścią, warsztatem, sesją i turą). `docs/contracts/owner-proof-vectors.json`: syntetyczne przykłady dla strony AutoLogiki.
+- **Niepodłączone do rozmowy ani do AutoLogiki.** Model nie ma narzędzia ani parametru na dowód.
+
+- Bez jawnej polityki serwera przyjmowany jest tylko kanał `panel`. Właściciel zgodził się 2026-12-28 na zapis przyjęcia po „tak” głosem, więc GPT-104 ma włączyć `voice` świadomie, dla przyjęcia.
+
+Wykonane kontrole: `tests/test_owner_proof.py` **36 PASS**, w tym zgodność podpisów z modułem `crypto` w Node. Pełny `pytest` uruchamia CI.
+
+Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie przed przejętym serwerem JARVIS. „Tak” głosem potwierdza wypowiedź, nie tożsamość. Brak jeszcze przechowywania klucza i parowania.
+
 ## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
 
 - **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
