@@ -40,10 +40,19 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "Uruchom przez sudo: sudo $0 $*"
 
+# Every copy must count as newer than the ones before it, also when the clock went back after a power cut: nightly rotation
+# and the repair before start (jarvis/db_check.py) go by this time. The same rule is in install.sh, backup.sh and db_check.stamp.
+stamp_newest() {
+  local newest
+  newest=$(find "$(dirname "$1")" -maxdepth 1 -name '*.sqlite3' ! -name 'uszkodzona-*' ! -samefile "$1" -printf '%T@\n' | cut -d. -f1 | sort -n | tail -1)
+  if [ -n "$newest" ] && [ "$(stat -c %Y "$1")" -le "$newest" ]; then touch -d "@$((newest + 1))" "$1"; fi
+}
+
 backup_db() {   # backup_db <prefix> — consistent single-file copy of the live DB, readable only by jarvis
   local target="$DATA/backups/$1-$(date +%Y%m%d-%H%M%S).sqlite3"
   (umask 077; sqlite3 "$DATA/jarvis.db" ".backup '$target'" && sqlite3 "$target" 'PRAGMA journal_mode=DELETE;' >/dev/null) || die "Nie udało się zrobić kopii bazy"
   chown "$SERVICE_USER":"$SERVICE_USER" "$target"
+  stamp_newest "$target"
   echo "$target"
 }
 
@@ -173,7 +182,9 @@ if [ -n "$IMPORT_DB" ]; then
   rm -f "$DATA/jarvis.db-wal" "$DATA/jarvis.db-shm"
   install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$DATA/jarvis.db"
   # a copy of the new data right away: without it a damaged file before the first night would bring back the old ones
-  install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$DATA/backups/imported-$(date +%Y%m%d-%H%M%S).sqlite3"
+  imported="$DATA/backups/imported-$(date +%Y%m%d-%H%M%S).sqlite3"
+  install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$imported"
+  stamp_newest "$imported"
   say "Baza z komputera przeniesiona (JARVIS dostosuje ją do swojej wersji przy starcie, z kopią zapasową)."
 fi
 

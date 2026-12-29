@@ -143,6 +143,19 @@ def test_a_copy_made_with_a_late_clock_is_still_the_newest(tmp_path):
 
 
 @posix_only
+def test_every_script_that_makes_a_copy_uses_the_same_order(tmp_path):
+    rule = re.compile(r'^stamp_newest\(\) \{\n.*?^\}\n', re.M | re.S)
+    backup, install = ((RPI / name).read_text(encoding='utf-8') for name in ('backup.sh', 'install.sh'))
+    assert rule.search(backup).group() == rule.search(install).group()
+    assert install.count('stamp_newest "$') == 2 and 'stamp_newest "$imported"' in install.split('imported="$DATA')[1]
+    for number, name in enumerate(('nightly-1', 'imported-1', 'before-update-1')):   # all within one second, by a late clock
+        (tmp_path / f'{name}.sqlite3').touch()
+        os.utime(tmp_path / f'{name}.sqlite3', (1000, 1000))
+        subprocess.run(['bash', '-euo', 'pipefail', '-c', rule.search(backup).group() + 'stamp_newest "$1"', 'x', str(tmp_path / f'{name}.sqlite3')], check=True)
+        assert (tmp_path / f'{name}.sqlite3').stat().st_mtime == 1000 + number
+
+
+@posix_only
 def test_backup_script_without_database_is_a_no_op(tmp_path):
     result = subprocess.run([str(RPI / 'backup.sh'), str(tmp_path / 'missing.db'), str(tmp_path / 'b'), '3'], capture_output=True, text=True)
     assert result.returncode == 0 and not (tmp_path / 'b').exists()

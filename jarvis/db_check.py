@@ -46,6 +46,13 @@ def _flush_folder(path):
         os.close(descriptor)
 
 
+def stamp(copy: Path):
+    """Make a new copy the newest one, also when the clock went back. The same rule as stamp_newest in scripts/rpi."""
+    others = [int(p.stat().st_mtime) for p in copy.parent.glob('*.sqlite3') if p != copy and not p.name.startswith('uszkodzona-')]
+    if others and int(copy.stat().st_mtime) <= max(others):
+        os.utime(copy, (max(others) + 1,) * 2)
+
+
 def newest_good(folder):
     copies = sorted((p for pattern in COPIES for p in folder.glob(pattern)), key=lambda p: p.stat().st_mtime, reverse=True)
     for copy in copies:

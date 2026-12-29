@@ -123,6 +123,20 @@ def test_the_damaged_file_is_on_the_card_before_anything_is_replaced(place, monk
     assert steps.index('jarvis.db.new') < first and steps[steps.index('podmien') + 1] == database.parent.name
 
 
+def test_a_new_copy_is_the_newest_whatever_the_clock_says(place):
+    database, folder = place
+    for number, name in enumerate(('before-schema19-a.sqlite3', 'imported-9.sqlite3', 'nightly-9.sqlite3')):
+        make(folder / name, f'new{number}')
+        os.utime(folder / name, (500, 500))   # the clock went back
+        db_check.stamp(folder / name)
+        assert note(db_check.newest_good(folder)) == f'new{number}'
+    (folder / 'uszkodzona-1.sqlite3').write_bytes(b'x')   # newer, but not a copy
+    make(folder / 'nightly-10.sqlite3', 'last')
+    before = (folder / 'nightly-10.sqlite3').stat().st_mtime
+    db_check.stamp(folder / 'nightly-10.sqlite3')
+    assert (folder / 'nightly-10.sqlite3').stat().st_mtime == before   # a right clock is left alone
+
+
 def test_a_busy_database_is_not_called_damaged(place, monkeypatch):
     database, folder = place
 

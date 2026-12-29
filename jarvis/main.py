@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host, db_check
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -250,8 +250,10 @@ def create_app(db_path=None, api_key=None):
         if schema_version < SCHEMA_VERSION and c.execute("SELECT 1 FROM sqlite_master WHERE name='plugins'").fetchone():
             folder = dbfile.parent / 'backups'
             folder.mkdir(exist_ok=True)
-            with closing(sqlite3.connect(folder / ('before-schema'+str(SCHEMA_VERSION)+'-'+str(uuid.uuid4())+'.sqlite3'))) as dst:
+            copy = folder / ('before-schema'+str(SCHEMA_VERSION)+'-'+str(uuid.uuid4())+'.sqlite3')
+            with closing(sqlite3.connect(copy)) as dst:
                 c.backup(dst)
+            db_check.stamp(copy)
         c.executescript('''
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY, manifest TEXT NOT NULL, enabled INTEGER NOT NULL);
