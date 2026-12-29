@@ -120,11 +120,18 @@ def store(root, source, settings, now=None):
         left.unlink()
     existing = copies(folder)
     if not (existing and digest(existing[-1]) == digest(source)):
-        while shutil.disk_usage(folder).free < source.stat().st_size + SPARE:
-            if len(existing) < 3:  # two good copies stay whatever happens
-                raise Trouble('Na pendrivie brakuje miejsca na kopię.')
-            existing.pop(0).unlink()
         number = int(COPY.fullmatch(existing[-1].name).group(1)) + 1 if existing else 1
+        missing = source.stat().st_size + SPARE - shutil.disk_usage(folder).free
+        if missing > 0:
+            check = _db_check()
+            good = [copy for copy in existing if check.good_copy(copy)]
+            spare = [copy for copy in existing if copy not in good] + good[:-2]  # two good copies stay whatever happens
+            if sum(copy.stat().st_size for copy in spare) < missing:
+                raise Trouble('Na pendrivie brakuje miejsca na kopię.')  # nothing is deleted for nothing
+            for copy in spare:
+                if missing > 0:
+                    missing -= copy.stat().st_size
+                    copy.unlink()
         target = folder / f"jarvis-{number:06d}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}.sqlite3"
         _put(source, target)
         existing.append(target)

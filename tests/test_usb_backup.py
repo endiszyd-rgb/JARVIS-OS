@@ -91,15 +91,40 @@ def test_a_damaged_database_never_reaches_the_stick(pi):
     assert 'Nie udało się odczytać bazy' in status['error'] and pi.kept() == before and status['last']
 
 
-def test_a_full_stick_keeps_the_last_two_copies(pi, monkeypatch):
+def full(monkeypatch, missing):
+    """The stick lacks ``missing`` bytes for one more copy (of 128 kB or so)."""
+    usage = usb_backup.shutil.disk_usage
+    size = lambda p: next(Path(p).glob('*.sqlite3')).stat().st_size
+    monkeypatch.setattr(usb_backup.shutil, 'disk_usage', lambda p: usage(p)._replace(free=size(p) + usb_backup.SPARE - missing))
+
+
+def test_a_full_stick_makes_room_but_keeps_the_last_two_copies(pi, monkeypatch):
     pi.choose()
     for number in range(4):
         change(pi, f'n{number}')
         pi.run()
-    usage = usb_backup.shutil.disk_usage
-    monkeypatch.setattr(usb_backup.shutil, 'disk_usage', lambda p: usage(p)._replace(free=10))
+    before = pi.kept()
+    full(monkeypatch, 1)
     change(pi, 'more')
-    assert 'brakuje miejsca' in pi.run()['error'] and len(pi.kept()) == 2
+    assert pi.run()['error'] is None and pi.kept()[:3] == before[1:] and len(pi.kept()) == 4   # one old copy was enough
+    before = pi.kept()
+    full(monkeypatch, 10 ** 9)
+    change(pi, 'next')
+    assert 'brakuje miejsca' in pi.run()['error'] and pi.kept() == before   # and nothing is deleted when it would not help
+
+
+def test_room_is_made_from_damaged_copies_first(pi, monkeypatch):
+    pi.choose()
+    for number in range(3):
+        change(pi, f'n{number}')
+        pi.run()
+    names = pi.kept()
+    for name in names[1:]:
+        spoil(pi.stick / usb_backup.FOLDER / name)
+    full(monkeypatch, 1)
+    change(pi, 'more')
+    assert pi.run()['error'] is None and names[0] in pi.kept() and names[1] not in pi.kept()
+    assert int(pi.kept()[-1][7:13]) == 4   # numbers never go back
 
 
 def test_a_stick_that_changes_data_is_reported_and_keeps_older_copies(pi, monkeypatch):
