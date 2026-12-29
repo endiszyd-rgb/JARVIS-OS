@@ -433,3 +433,26 @@ def test_a_saved_intake_is_recognised_after_its_preview_expired(again, told_else
         assert len(server.sent('/intake/preview')) == 1 and server.saved() == 1
         assert (await talk.intake.update({'klient': 'Ewa Nowak'}))['etap'] == 'dane'
     run(scenario())
+
+
+@pytest.mark.parametrize('skew', [-20, 20])
+def test_a_preview_must_still_be_valid_by_both_clocks(skew):
+    async def scenario():
+        server = Workshop([JAN], [JEEP])
+        talk = Talk(server)
+        talk.time -= skew  # the server's clock is ahead by ``skew``
+        await talk.intake.update(SAID)
+        old = talk.intake.question
+        talk.wait(290 if skew < 0 else 296)
+        assert (await talk.yes())['wymaga_potwierdzenia'] is True and talk.intake.question != old and talk.signed == []
+        assert (await talk.yes())['etap'] == 'zapisano'
+    run(scenario())
+
+
+def test_clocks_too_far_apart_are_reported_before_the_question():
+    async def scenario():
+        talk = Talk(Workshop([JAN], [JEEP]))
+        talk.time += 400
+        answer = await talk.intake.update(SAID)
+        assert answer['blad'] == bridge.MESSAGES['CLOCK_SKEW'] and talk.intake.question is None
+    run(scenario())

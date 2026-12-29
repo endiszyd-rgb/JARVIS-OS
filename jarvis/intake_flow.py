@@ -252,7 +252,10 @@ class Intake:
         self.preview = None
         plan = bridge.IntakePlan(customer=self._customer_part(said), vehicle=self._vehicle_part(said), diagnostic_slot=await self._slot(said),
                                  order=bridge.OrderInput(title=self._title(said['usterka']), complaint=said['usterka'], priority='NORMALNY', mileage=said.get('przebieg')))
-        self.preview = await self.client.preview(plan)
+        preview = await self.client.preview(plan)
+        if abs(self.client.skew) > bridge.MAX_SKEW_SECONDS:
+            raise BridgeError('CLOCK_SKEW')  # could never be confirmed, so do not ask
+        self.preview = preview
 
     async def _find_vehicle(self, said):
         found, truncated = {}, False
@@ -346,8 +349,8 @@ class Intake:
         raise Question('termin', f'Termin {start:%d.%m} o {start:%H:%M} {why}' + (f' na stanowisku {bays[0].label}' if self.bay else '') + '. Podaj inny.')
 
     def _left(self):
-        """Seconds until AutoLogika forgets the preview, by its own clock."""
-        return datetime.fromisoformat(self.preview.expires_at).timestamp() - self.clock() - self.client.skew
+        """Seconds in which the preview is valid by both clocks: AutoLogika's, which forgets it, and ours, which signs."""
+        return datetime.fromisoformat(self.preview.expires_at).timestamp() - self.clock() - max(self.client.skew, 0)
 
     async def _confirm(self, question, turn_id, channel):
         async with self.lock:

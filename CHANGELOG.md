@@ -5,7 +5,7 @@
 - „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
 - **Niepodłączone do rozmowy**: brak narzędzia dla modelu, ustawień, parowania i trwałego dziennika.
 
-Wykonane kontrole: `pytest -q` **1477 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (32) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
+Wykonane kontrole: `pytest -q` **1480 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (35) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 
 Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku potrzebne będzie ręczne „sprawdziłem”, którego jeszcze nie ma.
 
