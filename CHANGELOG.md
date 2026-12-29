@@ -6,7 +6,7 @@
 - Po restarcie spóźniony raport przychodzi najwyżej godzinę później. Każdy najwyżej raz dziennie. Bez zegara z sieci raport czeka.
 - Raport niczego nie przełącza i nie rusza bramy. Na telefon nie idą nazwiska klientów ani numery rejestracyjne z AutoLogiki; treść własnych zadań jest pokazana.
 
-Wykonane kontrole: `pytest -q` **1698 PASS / 77 skip** (`tests/test_report.py`, 16), vitest 244, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+Wykonane kontrole: `pytest -q` **1699 PASS / 77 skip** (`tests/test_report.py`, 17), vitest 244, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
 
 Ograniczenia: NOT_RUN z prawdziwym telefonem, urządzeniami, AutoLogiką, Gemini i Siri. Raport nie przyjdzie, gdy Raspberry jest wyłączone albo bez internetu. Urządzenie bez odczytu stanu zawsze będzie na liście „nie znam stanu”.
 

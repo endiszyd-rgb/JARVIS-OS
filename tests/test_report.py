@@ -49,6 +49,18 @@ def test_an_hour_that_has_just_passed_starts_tomorrow(client):  # noqa: F811
     assert tick(client, at(10, 18, 11)) == [] and len(tick(client, at(11, 18, 1))) == 1
 
 
+def test_a_late_evening_report_is_caught_up_after_midnight(client):  # noqa: F811
+    client.app.state.reporter.clock = at(10, 12).timestamp
+    setup(client, wieczorny={'time': '23:30'}, poranny={'enabled': False})
+    assert len(tick(client, at(12, 0, 10))) == 1 and len(tick(client, at(12, 0, 11))) == 1   # Friday's, on Saturday
+    assert len(tick(client, at(14, 0, 10))) == 1                                              # Sunday has none
+    assert len(tick(client, at(14, 23, 31))) == 2
+    setup(client, revision=1, wieczorny={'time': '23:50'}, poranny={'enabled': False})        # set a moment after midnight
+    client.app.state.reporter.clock = at(16, 0, 5).timestamp
+    setup(client, revision=2, wieczorny={'time': '23:55'}, poranny={'enabled': False})
+    assert len(tick(client, at(16, 0, 6))) == 2
+
+
 def test_nothing_is_sent_by_an_untrusted_clock(client):  # noqa: F811
     client.app.state.reporter.clock = at(10, 12).timestamp
     setup(client)

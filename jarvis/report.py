@@ -85,8 +85,8 @@ def save(c, incoming, expected_revision, now):
     local = now.astimezone(burner.TZ)
     for kind in (MORNING, EVENING):
         entry = getattr(config, kind)
-        if entry != getattr(previous, kind) and _moment(entry, local) <= local:
-            mark(c, kind, f'{local:%Y-%m-%d}')  # an hour that has just passed starts tomorrow, not at this very moment
+        if entry != getattr(previous, kind):  # an hour that has just passed starts with its next day, not at this very moment
+            mark(c, kind, f'{local if _moment(entry, local) <= local else local - timedelta(days=1):%Y-%m-%d}')
     return config
 
 
@@ -98,9 +98,15 @@ def _moment(entry, local):
 
 
 def due(config: Config, already, now):
-    local = now.astimezone(burner.TZ)
-    return [kind for kind in (MORNING, EVENING) if (entry := getattr(config, kind)).enabled and burner.DAYS[local.weekday()] in entry.days
-            and already.get(kind) != f'{local:%Y-%m-%d}' and _moment(entry, local) <= local < _moment(entry, local) + LATE]
+    """[(kind, day)]; ``day`` is the one the report belongs to, also when it is caught up after midnight."""
+    local, found = now.astimezone(burner.TZ), []
+    for kind in (MORNING, EVENING):
+        entry = getattr(config, kind)
+        for date in (local - timedelta(days=1), local):
+            moment, day = _moment(entry, date), f'{date:%Y-%m-%d}'
+            if entry.enabled and burner.DAYS[date.weekday()] in entry.days and already.get(kind, '') < day and moment <= local < moment + LATE:
+                found.append((kind, day))
+    return found
 
 
 # --------------------------------------------------------------------------- what
@@ -176,14 +182,14 @@ class Reporter:
         def read():
             with self.db() as c:
                 return due(load(c)[0], done(c), now)
-        for kind in await asyncio.to_thread(read):
+        for kind, day in await asyncio.to_thread(read):
             text = await self.make(kind)
             def finish():
                 with self.db() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    if kind not in due(load(c)[0], done(c), now):
+                    if (kind, day) not in due(load(c)[0], done(c), now):
                         return False  # switched off or already sent meanwhile
-                    mark(c, kind, f'{now:%Y-%m-%d}')
+                    mark(c, kind, day)
                     self.store(c, kind, text)
                     return True
             if await asyncio.to_thread(finish):
