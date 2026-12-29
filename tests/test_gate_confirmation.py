@@ -92,6 +92,19 @@ def test_a_transcript_just_after_the_models_call_is_waited_for():
     assert confirmed(END, late=[('user_text', 'nie')]) is False
 
 
+def said(text, **more):
+    return list(live_voice.GeminiLive.translate({'serverContent': {'inputTranscription': {'text': text}, **more}}))
+
+
+def test_an_answer_that_cuts_the_question_in_counts_when_gemini_sends_both_in_one_message():
+    old = {'outputTranscription': {'text': 'Uruchomić bra'}}
+    assert said('Tak.', interrupted=True, **old) == [('jarvis_text', 'Uruchomić bra'), ('interrupted',), ('user_text', 'Tak.')]
+    assert confirmed(*said('Tak.', interrupted=True, **old)) is True
+    assert confirmed(*said('Tak.', interrupted=True, turnComplete=True)) is True
+    assert confirmed(*said('Nie.', interrupted=True)) is False
+    assert confirmed(*said('Tak.')) is False   # no interruption: these words may come from before the question
+
+
 def test_yes_to_one_movement_does_not_confirm_another():
     assert confirmed(END, ('user_text', 'tak'), confirm={'akcja': 'zamknij', 'potwierdzone': True}) is False
 

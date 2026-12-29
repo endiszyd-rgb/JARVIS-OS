@@ -320,12 +320,17 @@ class GeminiLive(LiveProvider):
                     yield ('audio', base64.b64decode(data))
                 except (ValueError, TypeError):
                     pass
-        if (content.get('inputTranscription') or {}).get('text'):
-            yield ('user_text', content['inputTranscription']['text'])
+        said = (content.get('inputTranscription') or {}).get('text')
+        cut_in = content.get('interrupted')
+        if said and not cut_in:
+            yield ('user_text', said)
         if (content.get('outputTranscription') or {}).get('text'):
             yield ('jarvis_text', content['outputTranscription']['text'])
-        if content.get('interrupted'):
+        if cut_in:
+            # the words that cut JARVIS in belong to the owner's new turn, so the interruption goes first
             yield ('interrupted',)
+            if said:
+                yield ('user_text', said)
         if content.get('turnComplete'):
             yield ('turn_complete',)
         cancelled = (message.get('toolCallCancellation') or {}).get('ids')
