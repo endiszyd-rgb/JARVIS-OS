@@ -354,6 +354,7 @@ def test_an_unsure_switch_off_is_repeated(client):
     assert day.heat(on=False, target=None).status_code == 502
     assert day.at(12, 10, 1) == [] and client.get('/api/v1/heating', headers=OWNER).json()['timer'] is None
     monitor.transport = httpx.MockTransport(client.fake)
+    monitor.clock_trusted = lambda: False   # restarted without the network: "off" does not wait for the time
     assert day.at(12, 10, 2) == [OFF] and 'ponowione' in day.messages()[0] and day.at(12, 20, 1) == []
 
 

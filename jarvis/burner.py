@@ -525,6 +525,9 @@ class Monitor:
 
     async def run_schedule(self, config: BurnerConfig):
         if not self.clock_trusted():  # after a power cut the hour may be wrong by days: do not light a burner by it
+            async with self.lock:
+                if (plan := self.plan()).until == 0:  # "off" said by a person needs no clock
+                    await self._timer(config, plan, self.clock())
             self.clock_waiting = self.clock_waiting or time.monotonic()
             waiting = config.schedule_enabled and config.schedule or self.plan().until is not None
             if waiting and not self.clock_told and time.monotonic() - self.clock_waiting > CLOCK_PATIENCE:
