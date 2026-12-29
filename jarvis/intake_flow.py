@@ -38,7 +38,8 @@ class Sent:
 
 class Settled:
     """How closed entries ended: {operation: (why, result)}, for a conversation that still holds the draft of one closed
-    elsewhere. ``why``: saved (with what to tell), expired, refused, or owner: he checked in AutoLogika himself. Memory is
+    elsewhere. ``why``: saved (with what to tell), expired, refused; or the owner
+    checked in AutoLogika himself: found (the order is there) or owner (it is not). Memory is
     enough, because such a conversation does not outlive the program either."""
 
     def __init__(self):
@@ -255,7 +256,9 @@ class Intake:
                 self._reset()
                 self.last = result
                 return result
-            if why is None:
+            if why == 'found':
+                self._reset()  # this car is already in AutoLogika: its draft must not be saved again
+            elif why is None:
                 rows.append(self.mine)  # nobody knows how it ended: ask, and stay blocked until there is an answer
             else:
                 self.mine = self.preview = None
@@ -282,7 +285,7 @@ class Intake:
     @staticmethod
     def _waiting(state):
         text = ('Poprzednie przyjęcie na razie się nie zapisało, ale mogło jeszcze nie dotrzeć. Spróbuj za kilka minut.' if state == 'not_saved'
-                else 'Nie wiadomo, czy poprzednie przyjęcie się zapisało. Sprawdź w AutoLogice, zanim dodasz następne.')
+                else 'Nie wiadomo, czy poprzednie przyjęcie się zapisało. Sprawdź w AutoLogice i zaznacz wynik w panelu, w widoku Warsztat. Potem dodasz następne.')
         return {'etap': 'nieznany_wynik', 'blad': text, 'zapisano_w_autologice': None}
 
     async def _next(self):

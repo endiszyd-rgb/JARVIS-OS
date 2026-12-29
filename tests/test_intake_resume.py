@@ -3,12 +3,14 @@ import asyncio
 from contextlib import contextmanager
 import sqlite3
 
+from fastapi.testclient import TestClient
 import httpx
 import pytest
 
 from jarvis import intake_draft, intake_flow
 from jarvis.intake_journal import KEY as ROW
-from jarvis.intake_journal import StoredJournal
+from jarvis.intake_journal import StoredJournal, TooEarly
+from jarvis.main import create_app
 from tests.test_intake_flow import JAN, JEEP, SAID, Talk, Workshop, lost
 from tests.test_intake_voice import DATA, END, SAVE, YES, talk
 
@@ -44,7 +46,7 @@ def test_the_journal_survives_and_holds_no_customer_data(store):
     journal.add(SENT)
     assert StoredJournal(store).open() == [SENT]
     with store() as c:
-        assert set(__import__('json').loads(c.execute('SELECT value FROM device_config').fetchone()[0])[0]) == {'operation_id', 'plan_sha256', 'generation'}
+        assert set(__import__('json').loads(c.execute('SELECT value FROM device_config').fetchone()[0])[0]) == {'operation_id', 'plan_sha256', 'generation', 'sent_at'}
     journal.remove('inna')
     journal.remove(SENT.operation_id)
     with store() as c:
@@ -264,3 +266,82 @@ def test_the_conversation_parks_what_was_dictated(tmp_path, monkeypatch):
 def test_resuming_by_voice_with_other_data_at_once_is_refused(tmp_path):
     server, script, _ = talk(tmp_path, [{'akcja': 'dane', 'wznow': '1', 'klient': 'Ewa'}], [{'akcja': 'zapisz', 'wznow': '1'}], [END])
     assert script.answers[0]['blad'].startswith('Najpierw') and script.answers[1]['etap'] == 'wznow' and server.saved() == 0
+
+
+# --------------------------------------------------------------------------- the owner checked in AutoLogika himself
+
+class Watch:
+    now = 1000.0
+    def __call__(self): return self.now
+
+
+async def stuck(store, watch):
+    """A conversation whose save got lost and cannot be asked about."""
+    server = Workshop([JAN], [JEEP])
+    journal = StoredJournal(store, watch)
+    talk_ = Talk(server, journal)
+    await talk_.intake.update(SAID)
+    lost(server, saved=False)
+    server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+    await talk_.yes()
+    return server, journal, talk_
+
+
+def test_the_owner_cannot_decide_while_the_save_may_still_arrive(store):
+    async def scenario():
+        watch = Watch()
+        _, journal, _ = await stuck(store, watch)
+        row, = journal.unresolved()
+        assert row['wait_seconds'] == 600 and row['sent_at'].endswith('Z')
+        watch.now += 599
+        with pytest.raises(TooEarly):
+            journal.checked(row['id'], False)
+        assert journal.open()
+        watch.now += 1
+        assert journal.checked(row['id'], False) and journal.open() == [] and not journal.checked(row['id'], False)
+        journal.add(SENT)
+        again = StoredJournal(store, watch)   # after a restart the time counts from the start, whatever the clock says
+        assert again.unresolved()[0]['wait_seconds'] == 600
+    run(scenario())
+
+
+def test_an_order_found_in_autologika_is_not_saved_again(store):
+    async def scenario():
+        watch = Watch()
+        server, journal, talk_ = await stuck(store, watch)
+        watch.now += 600
+        old = talk_.intake.question
+        journal.checked(old, True)
+        server.hooks.clear()
+        assert (await talk_.yes())['etap'] == 'dane' and talk_.intake.draft.fields == {}   # a late "tak" starts anew
+        assert (await talk_.intake.update({'klient': 'Ewa Nowak'}))['dane'] == {'klient': 'Ewa Nowak'}
+        assert len(talk_.signed) == 1
+    run(scenario())
+
+
+def test_an_order_missing_in_autologika_can_be_confirmed_again(store):
+    async def scenario():
+        watch = Watch()
+        server, journal, talk_ = await stuck(store, watch)
+        watch.now += 600
+        journal.checked(talk_.intake.question, False)
+        server.hooks.clear()
+        assert (await talk_.intake.update())['wymaga_potwierdzenia'] is True and (await talk_.yes())['etap'] == 'zapisano'
+    run(scenario())
+
+
+def test_the_panel_endpoints(tmp_path):
+    key = 'intake-owner-key-32-characters-xx'
+    head = {'X-Jarvis-Key': key}
+    app = create_app(tmp_path / 'j.db', key)
+    with TestClient(app) as client:
+        url = '/api/v1/intake/unresolved'
+        assert client.get(url).status_code == 401 and client.post(url + '/x', json={'found': True}).status_code == 401
+        assert client.get(url, headers=head).json() == {'items': []}
+        app.state.intake_journal.add(SENT)
+        assert [row['id'] for row in client.get(url, headers=head).json()['items']] == [SENT.operation_id]
+        early = client.post(f'{url}/{SENT.operation_id}', json={'found': True}, headers=head)
+        assert early.status_code == 409 and '10 min' in early.text
+        app.state.intake_journal.attempts[SENT.operation_id] -= 601
+        assert client.post(f'{url}/{SENT.operation_id}', json={'found': True}, headers=head).json() == {'items': []}
+        assert client.post(f'{url}/{SENT.operation_id}', json={'found': True}, headers=head).status_code == 404

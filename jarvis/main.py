@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -62,6 +63,9 @@ class Manifest(Strict):
     name: str = Field(min_length=1, max_length=100)
     protocol: Literal['demo', 'mcp', 'openapi'] = 'demo'
     description: str = Field(default='', max_length=1000)
+
+class IntakeCheckedIn(Strict):
+    found: bool
 
 class OffcardIn(Strict):
     id: str | None = Field(pattern=r'^[A-Za-z0-9-]{4,64}$')
@@ -406,6 +410,21 @@ def create_app(db_path=None, api_key=None):
     def status():
         with db() as c:
             return {'mode': 'demo_with_optional_readonly', 'settings': settings(c), 'counts': {t: c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in ['plugins', 'memory', 'audit', 'proposals', 'automations', 'notifications']}, 'live_devices': gate_live(c), 'autologika_audit': AUDITED_COMMIT, 'models': ['demo', 'ollama', 'openai']}
+
+    @api.get('/intake/unresolved', dependencies=[Depends(auth)])
+    def intake_unresolved():
+        return {'items': app.state.intake_journal.unresolved()}
+
+    @api.post('/intake/unresolved/{operation_id}', dependencies=[Depends(auth)])
+    def intake_checked(operation_id: str, body: IntakeCheckedIn):
+        try:
+            if not app.state.intake_journal.checked(operation_id, body.found):
+                raise HTTPException(404, 'To przyjęcie jest już wyjaśnione.')
+        except intake_journal.TooEarly as exc:
+            raise HTTPException(409, f'Zapis może jeszcze dotrzeć. Sprawdź za {math.ceil(exc.seconds / 60)} min.') from None
+        with db() as c:
+            audit(c, 'intake.checked_by_owner', {'operation_id': operation_id, 'found': body.found})
+        return {'items': app.state.intake_journal.unresolved()}
 
     @api.get('/system/host', dependencies=[Depends(auth)])
     def system_host():
