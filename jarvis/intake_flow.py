@@ -36,17 +36,33 @@ class Sent:
     generation: str
 
 
-class Journal:
+class Settled:
+    """How closed entries ended: {operation: (why, result)}, for a conversation that still holds the draft of one closed
+    elsewhere. ``why``: saved (with what to tell), expired, refused, or owner: he checked in AutoLogika himself. Memory is
+    enough, because such a conversation does not outlive the program either."""
+
+    def __init__(self):
+        self.settled = {}
+
+    def _close(self, operation_id, why, result):
+        self.settled[operation_id] = (why, result)
+        while len(self.settled) > 50:
+            del self.settled[next(iter(self.settled))]
+
+
+class Journal(Settled):
     """Operations sent but not settled. This one lives in memory; the application gives one that survives a restart."""
 
     def __init__(self):
+        super().__init__()
         self.rows = {}
 
     def add(self, sent):
         self.rows[sent.operation_id] = sent
 
-    def remove(self, operation_id):
+    def remove(self, operation_id, why='owner', result=None):
         self.rows.pop(operation_id, None)
+        self._close(operation_id, why, result)
 
     def open(self):
         return list(self.rows.values())
@@ -99,9 +115,9 @@ class Intake:
 
     async def close(self):
         """The conversation is over. A save in progress is finished first; an unfinished dictation waits for its owner."""
+        self.closed = True  # at once: a "tak" that comes while we wait must not start another save
         if self.saving:
             await asyncio.wait(set(self.saving))
-        self.closed = True
         async with self.lock:
             # one that was sent is not parked: its fate is settled through the journal, a copy could become a duplicate
             if self.parking is not None and self.mine is None:
@@ -233,9 +249,16 @@ class Intake:
         """An operation whose fate is unknown blocks everything else, also in other conversations: a second intake could be
         a duplicate. One of another conversation that was saved is reported next to the answer, not instead of it."""
         rows = self.journal.open()
-        elsewhere = self.mine is not None and self.mine not in rows  # settled by another conversation or by the owner himself
-        if elsewhere:
-            rows.append(self.mine)  # this conversation still holds its draft
+        if self.mine is not None and self.mine not in rows:  # closed elsewhere, but this conversation still holds its draft
+            why, result = self.journal.settled.get(self.mine.operation_id, (None, None))
+            if why == 'saved':
+                self._reset()
+                self.last = result
+                return result
+            if why is None:
+                rows.append(self.mine)  # nobody knows how it ended: ask, and stay blocked until there is an answer
+            else:
+                self.mine = self.preview = None
         for sent in rows:
             if sent.operation_id == skip:
                 continue
@@ -246,8 +269,8 @@ class Intake:
                     return result
                 self.earlier.append(result)
                 continue
-            if outcome.state == 'expired' or elsewhere and sent == self.mine:
-                self.journal.remove(sent.operation_id)
+            if outcome.state == 'expired':
+                self.journal.remove(sent.operation_id, 'expired')
                 if sent == self.mine:
                     self.mine = self.preview = None
                 continue
@@ -419,6 +442,8 @@ class Intake:
             blocked = await self._unsettled(skip=preview.operation_id)
             if blocked:
                 return blocked
+            if self.preview is not preview:  # closed elsewhere meanwhile: a fresh question is needed
+                return await self._next()
             # Last checks: nothing is awaited from here until the operation is signed and written down.
             if self._left() <= MIN_LEFT_SECONDS:
                 blocked = await self._unsettled()  # first: it may have been saved by an earlier attempt
@@ -437,17 +462,17 @@ class Intake:
                 outcome = await self.client.commit(preview, proof)
             except BridgeError as exc:  # refused on this side, nothing went out
                 if not earlier:
-                    self.journal.remove(sent.operation_id)
+                    self.journal.remove(sent.operation_id, 'refused')
                     self.mine = None
                 return self._refused(exc)
             if outcome.state == 'saved':
                 return self._saved(outcome.receipt)
             if outcome.state == 'expired':
-                self.journal.remove(sent.operation_id)
+                self.journal.remove(sent.operation_id, 'expired')
                 self.mine = self.preview = None
                 return await self._next()
             if not earlier and outcome.error is not None and outcome.error.code in ANSWERED:
-                self.journal.remove(sent.operation_id)
+                self.journal.remove(sent.operation_id, 'refused')
                 self.mine = None
                 return self._refused(outcome.error)
             if outcome.state == 'not_saved':
@@ -456,7 +481,6 @@ class Intake:
                     'blad': 'Nie wiadomo, czy przyjęcie się zapisało. Nie dodawaj go drugi raz, zapytaj mnie o wynik za chwilę.'}
 
     def _saved(self, receipt):
-        self.journal.remove(receipt.operation_id)
         own = self.mine is not None and self.mine.operation_id == receipt.operation_id
         if own:
             self._reset()  # an intake left by an earlier conversation must not wipe what is being dictated now
@@ -465,6 +489,7 @@ class Intake:
                   'auto': _car(bridge.VehicleCandidate(ref=receipt.vehicle.ref, version=1, make=receipt.vehicle.make, model=receipt.vehicle.model,
                                                        plate=receipt.vehicle.plate, customer_ref=receipt.customer.ref)),
                   'usterka': receipt.order.complaint, 'termin_diagnostyki': f'{start:%Y-%m-%d %H:%M}'}
+        self.journal.remove(receipt.operation_id, 'saved', result)
         if own:
             self.last = result
         return result

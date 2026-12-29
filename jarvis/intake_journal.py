@@ -6,15 +6,16 @@ calling thread: between the last check and the entry nothing else may run. An un
 import json
 import time
 
-from .intake_flow import Sent
+from .intake_flow import Sent, Settled
 
 KEY = 'bridge_operations'
 FIELDS = {'operation_id', 'plan_sha256', 'generation'}
 
 
-class StoredJournal:
+class StoredJournal(Settled):
     def __init__(self, db):
         """``db()``: context manager with a connection, committed on success."""
+        super().__init__()
         self.db = db
 
     @staticmethod
@@ -41,8 +42,9 @@ class StoredJournal:
     def add(self, sent):
         self._change(lambda rows: [r for r in rows if r['operation_id'] != sent.operation_id] + [vars(sent)])
 
-    def remove(self, operation_id):
+    def remove(self, operation_id, why='owner', result=None):
         self._change(lambda rows: [r for r in rows if r['operation_id'] != operation_id])
+        self._close(operation_id, why, result)
 
     def open(self):
         with self.db() as c:
