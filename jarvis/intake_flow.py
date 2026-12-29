@@ -1,0 +1,358 @@
+"""CL-104: from a dictated draft to an intake really saved in AutoLogika.
+
+``Intake`` belongs to one conversation. The model may only change the draft and pick from lists this module made; it has no
+way to say "confirmed". ``confirm`` is called by the conversation code after the owner's own "tak" (CL-106) and signs exactly
+the preview he was asked about. Rules:
+- several matches, or data that disagrees with the database, are a question to the owner, never a guess;
+- any change after the question cancels it, so an old "tak" cannot confirm new content;
+- "saved" comes only from a receipt. While it is unknown whether an operation was saved, no other intake is started.
+"""
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime
+import re
+import time
+import unicodedata
+
+from . import bridge
+from .bridge import BridgeError
+from .intake_draft import QUESTIONS, WARSAW, Draft
+
+MIN_LEFT_SECONDS = 5       # a proof that would expire on its way is not worth sending
+MAX_BAYS = 20
+MAX_OPTIONS = 6
+# The request got a real answer, so no delayed copy of it can still arrive. Everything else leaves the operation open.
+ANSWERED = {'INVALID_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'RATE_LIMITED', 'AMBIGUOUS_MATCH', 'DUPLICATE_RECENT', 'IDENTITY_CONFLICT',
+            'ACTIVE_ORDER_EXISTS', 'SLOT_CONFLICT', 'STALE_PREVIEW', 'CONFIRMATION_REQUIRED', 'CONFIRMATION_INVALID', 'IDEMPOTENCY_CONFLICT', 'BRIDGE_DISABLED',
+            'GENERATION_CHANGED', 'RECOVERY_REQUIRED'}
+NEW = 'new'
+
+
+@dataclass(frozen=True)
+class Sent:
+    """What is needed to ask about an operation later. Holds no customer data, so it may be written to disk."""
+    operation_id: str
+    plan_sha256: str
+    generation: str
+
+
+class Journal:
+    """Operations sent but not settled. This one lives in memory; the application gives one that survives a restart."""
+
+    def __init__(self):
+        self.rows = {}
+
+    def add(self, sent):
+        self.rows[sent.operation_id] = sent
+
+    def remove(self, operation_id):
+        self.rows.pop(operation_id, None)
+
+    def open(self):
+        return list(self.rows.values())
+
+
+def _fold(value):
+    value = unicodedata.normalize('NFD', str(value or '').lower().replace('ł', 'l'))
+    return re.sub(r'[^a-z0-9]', '', value)
+
+
+def _car(row):
+    name = ' '.join(filter(None, (row.make, row.model)))
+    return name + (f', numer {row.plate}' if row.plate else f', końcówka VIN {row.vin_hint}' if row.vin_hint else '')
+
+
+def _person(row):
+    return row.name + (f', telefon {row.phone_hint}' if row.phone_hint else '')
+
+
+class Question(Exception):
+    """The next thing to ask the owner."""
+
+    def __init__(self, stage, text, options=(), notes=()):
+        super().__init__(text)
+        self.stage, self.options, self.notes = stage, options, notes
+
+
+class Intake:
+    def __init__(self, client: bridge.BridgeClient, sign, *, draft=None, journal=None, clock=time.time):
+        """``sign(preview, turn_id, channel, expires)`` returns the signed proof; keys and identities stay with the caller."""
+        self.client, self.sign, self.clock = client, sign, clock
+        self.draft = draft or Draft()
+        self.journal = journal if journal is not None else Journal()
+        self.lock = asyncio.Lock()
+        self.customer = self.vehicle = None   # candidate from the database, NEW, or None: not settled
+        self.bay = None                       # name asked for by the owner
+        self.options, self.counter = {}, 0
+        self.preview = None
+        self.preview_revision = None
+
+    # ------------------------------------------------------------------ what the model may call
+
+    async def update(self, changes=None, *, choice=None, bay=None):
+        """Apply dictated data or a choice, then look things up and return the next question or the summary to read."""
+        async with self.lock:
+            blocked = await self._unsettled()
+            if blocked:
+                return blocked
+            before = dict(self.draft.fields)
+            result = self.draft.update(changes or {}, datetime.fromtimestamp(self.clock(), WARSAW))
+            changed = {k for k in {*before, *self.draft.fields} if before.get(k) != self.draft.fields.get(k)}
+            if changed & {'rejestracja', 'vin', 'marka', 'model'}:
+                self.vehicle = self.customer = None
+            if changed & {'klient', 'telefon'}:
+                self.customer = None
+            if bay is not None:
+                self.bay = bay.strip() or None
+            if changed or bay is not None or choice is not None:
+                self.preview = None
+            refused = {k: v for k, v in result.items() if v and k == 'odrzucono'}
+            if choice is not None:
+                picked = self.options.get(choice)
+                if picked is None:
+                    return self._reply('wybor', 'Tej pozycji nie ma już na liście. Zapytaj jeszcze raz.', **refused)
+                setattr(self, picked[0], picked[1])
+                if picked[0] == 'vehicle':
+                    self.customer = None
+            if refused:  # what was just said is wrong; asking about anything else would hide it
+                return self._reply('dane', 'Popraw odrzucone dane.', **refused)
+            return await self._next()
+
+    async def cancel(self):
+        async with self.lock:
+            blocked = await self._unsettled()
+            if blocked:
+                return blocked
+            self._reset()
+            return {'etap': 'odwolane', 'zapisano_w_autologice': False}
+
+    # ------------------------------------------------------------------ what only the conversation code may call
+
+    @property
+    def question(self):
+        """Identity of the open "Zapisać?"; a "tak" counts only for the question it answered."""
+        return self.preview.operation_id if self.preview is not None else None
+
+    async def confirm(self, question, turn_id, channel):
+        """The owner said "tak" to ``question``. A lost connection or a timeout of the caller does not stop the work half-way."""
+        return await asyncio.shield(asyncio.ensure_future(self._confirm(question, turn_id, channel)))
+
+    # ------------------------------------------------------------------ inside
+
+    def _reset(self):
+        self.draft = Draft()
+        self.customer = self.vehicle = self.bay = self.preview = None
+        self.options = {}
+
+    def _reply(self, stage, text, **more):
+        return {'etap': stage, 'pytanie': text, 'dane': dict(self.draft.fields), 'zapisano_w_autologice': False, **more}
+
+    def _options(self, kind, rows, label, *, new=None):
+        self.options = {}
+        for row in rows[:MAX_OPTIONS]:
+            self.counter += 1
+            self.options[str(self.counter)] = (kind, row, label(row))
+        if new:
+            self.counter += 1
+            self.options[str(self.counter)] = (kind, NEW, new)
+        return {key: text for key, (_, _, text) in self.options.items()}
+
+    async def _unsettled(self):
+        """An operation whose fate is unknown blocks everything else: a second intake could be a duplicate."""
+        for sent in self.journal.open():
+            outcome = await self.client.resolve(sent)
+            if outcome.state == 'saved':
+                return self._saved(outcome.receipt)
+            if outcome.state == 'expired':
+                self.journal.remove(sent.operation_id)
+                if self.question == sent.operation_id:
+                    self.preview = None
+                continue
+            if outcome.state == 'not_saved' and self.question == sent.operation_id and self._left() > MIN_LEFT_SECONDS:
+                return self._reply('potwierdz', 'Poprzednia próba jeszcze się nie zapisała. ' + bridge.spoken(self.preview.display), wymaga_potwierdzenia=True)
+            text = ('Poprzednie przyjęcie na razie się nie zapisało, ale mogło jeszcze nie dotrzeć. Spróbuj za kilka minut.' if outcome.state == 'not_saved'
+                    else 'Nie wiadomo, czy poprzednie przyjęcie się zapisało. Sprawdź w AutoLogice, zanim dodasz następne.')
+            return {'etap': 'nieznany_wynik', 'blad': text, 'zapisano_w_autologice': None}
+        return None
+
+    async def _next(self):
+        try:
+            await self._look_up()
+        except Question as q:
+            return self._reply(q.stage, str(q), **({'do_wyboru': q.options} if q.options else {}), **({'uwagi': q.notes} if q.notes else {}))
+        except BridgeError as exc:
+            return self._refused(exc)
+        return self._reply('potwierdz', bridge.spoken(self.preview.display), wymaga_potwierdzenia=True, **({'uwagi': self.notes} if self.notes else {}))
+
+    def _refused(self, exc):
+        self.preview = None
+        if exc.code in ('GENERATION_CHANGED', 'RECOVERY_REQUIRED', 'STALE_PREVIEW', 'IDENTITY_CONFLICT', 'AMBIGUOUS_MATCH'):
+            self.vehicle = self.customer = None  # look everything up again; what was dictated stays
+        more = {}
+        if exc.existing_order is not None:
+            more['istniejace_zlecenie'] = {'numer': exc.existing_order.order_number, 'opis': exc.existing_order.label}
+        if exc.customers:
+            more['pasujacy_klienci'] = [_person(row) for row in exc.customers[:MAX_OPTIONS]]
+        if exc.vehicles:
+            more['pasujace_auta'] = [_car(row) for row in exc.vehicles[:MAX_OPTIONS]]
+        return {'etap': 'blad', 'blad': str(exc), 'dane': dict(self.draft.fields), 'zapisano_w_autologice': False, **more}
+
+    async def _look_up(self):
+        self.notes = []
+        said = self.draft.fields
+        capability = self.client.capability or await self.client.connect()
+        if capability.mode == 'READ_ONLY' or 'intake:commit' not in capability.capabilities:
+            raise BridgeError('NOT_ALLOWED')  # said at once, not after the whole dictation
+        if self.vehicle is None and ('rejestracja' in said or 'vin' in said):
+            self.vehicle = await self._find_vehicle(said)
+        needed = [(name, text) for name, text in QUESTIONS if name not in said and not (name == 'rejestracja' and 'vin' in said)
+                  and not (name == 'marka' and self.vehicle not in (None, NEW))]
+        if needed:
+            raise Question('dane', needed[0][1])
+        if self.customer is None:
+            self.customer = await self._find_customer(said)
+        if 'termin_diagnostyki' not in said:
+            raise Question('termin', 'Na kiedy umówić diagnostykę? Podaj dzień i godzinę.')
+        if self.preview is not None and self._left() > MIN_LEFT_SECONDS:
+            return
+        self.preview = None
+        plan = bridge.IntakePlan(customer=self._customer_part(said), vehicle=self._vehicle_part(said), diagnostic_slot=await self._slot(said),
+                                 order=bridge.OrderInput(title=self._title(said['usterka']), complaint=said['usterka'], priority='NORMALNY', mileage=said.get('przebieg')))
+        self.preview = await self.client.preview(plan)
+
+    async def _find_vehicle(self, said):
+        found, truncated = {}, False
+        for field, name in (('plate', 'rejestracja'), ('vin', 'vin')):
+            if name in said:
+                result = await self.client.search_vehicles(field, said[name])
+                truncated |= result.truncated
+                found.update({row.ref: row for row in result.matches})
+        rows = list(found.values())
+        if not rows:
+            return NEW
+        if len(rows) > 1:
+            text = 'W bazie pasuje kilka aut. ' + ('Jest ich więcej niż na liście, podaj VIN albo pełny numer. ' if truncated or len(rows) > MAX_OPTIONS else '') + 'Które to auto?'
+            raise Question('auto', text, self._options('vehicle', rows, _car))
+        row = rows[0]
+        differs = [name for name, theirs in (('marka', row.make), ('model', row.model), ('rejestracja', row.plate)) if name in said and theirs and not self._alike(said[name], theirs, name)]
+        if 'vin' in said and row.vin_hint and not said['vin'].endswith(row.vin_hint.upper()):
+            differs.append('VIN')
+        if differs:
+            raise Question('auto', f'W bazie pod tymi danymi jest {_car(row)}. Nie zgadza się: {", ".join(differs)}. Czy to to auto, czy poprawić dane?',
+                           self._options('vehicle', [row], _car))
+        return row
+
+    @staticmethod
+    def _alike(said, theirs, name):
+        said, theirs = (_fold(value).replace('volkswagen', 'vw') for value in (said, theirs))
+        return said == theirs or name != 'rejestracja' and bool(said and theirs) and (said in theirs or theirs in said)
+
+    async def _find_customer(self, said):
+        by_name = await self.client.search_customers('name', said['klient'])
+        by_phone = await self.client.search_customers('phone', said['telefon']) if 'telefon' in said else None
+        names = {row.ref: row for row in by_name.matches}
+        phones = {row.ref: row for row in by_phone.matches} if by_phone else {}
+        if self.vehicle is not NEW:
+            owner = names.get(self.vehicle.customer_ref) or phones.get(self.vehicle.customer_ref)
+            if owner is not None:
+                return owner
+            more = ' Podaj pełne imię i nazwisko albo telefon.' if by_name.truncated else ''
+            raise Question('klient', f'{_car(self.vehicle)} jest w bazie przypisane do innego klienta niż {said["klient"]}.{more} '
+                                     'Popraw klienta albo numer auta. Zmianę właściciela zrób w AutoLogice.')
+        both = [row for ref, row in names.items() if ref in phones]
+        if len(both) == 1 and len(phones) == 1:
+            return both[0]
+        rows = list({**phones, **names}.values())
+        if not rows:
+            return NEW
+        many = by_name.truncated or bool(by_phone and by_phone.truncated) or len(rows) > MAX_OPTIONS
+        raise Question('klient', ('Pasuje wielu klientów, najlepiej podaj telefon. ' if many else '') + 'Czy to ktoś z bazy, czy nowy klient?',
+                       self._options('customer', rows, _person, new='nowy klient: ' + said['klient']))
+
+    def _customer_part(self, said):
+        if self.customer is NEW:
+            return bridge.CustomerNew(mode='new', name=said['klient'], phone=said.get('telefon'))
+        hint = re.sub(r'\D', '', self.customer.phone_hint or '')
+        if 'telefon' in said and not (hint and said['telefon'].endswith(hint)):
+            self.notes.append('Klient jest już w bazie. Podany telefon nie zostanie zapisany, zmień go w AutoLogice.')
+        return bridge.CustomerExisting(mode='existing', ref=self.customer.ref, version=self.customer.version)
+
+    def _vehicle_part(self, said):
+        if self.vehicle is NEW:
+            return bridge.VehicleNew(mode='new', make=said['marka'], model=said.get('model'), plate=said.get('rejestracja'), vin=said.get('vin'))
+        return bridge.VehicleExisting(mode='existing', ref=self.vehicle.ref, version=self.vehicle.version)
+
+    @staticmethod
+    def _title(complaint):
+        return complaint if len(complaint) <= 120 else complaint[:120].rsplit(' ', 1)[0] + '…'
+
+    async def _slot(self, said):
+        capability = self.client.capability or await self.client.connect()
+        start = datetime.fromisoformat(said['termin_diagnostyki']).replace(tzinfo=WARSAW)
+        if start.timestamp() <= self.clock():
+            raise Question('termin', 'Ten termin już minął. Na kiedy umówić diagnostykę?')
+        # real minutes, also across a clock change; each end gets the offset valid at that moment
+        end = datetime.fromtimestamp(start.timestamp() + 60 * capability.default_diagnostic_minutes, WARSAW)
+        bays = [row for row in await self.client.resources() if row.type == 'BAY']
+        if not bays:
+            raise Question('stanowisko', 'W AutoLogice nie ma czynnego stanowiska. Dodaj je tam i spróbuj ponownie.')
+        if self.bay:
+            named = [row for row in bays if _fold(row.label) == _fold(self.bay)] or [row for row in bays if _fold(self.bay) and _fold(self.bay) in _fold(row.label)]
+            if len(named) != 1:
+                raise Question('stanowisko', 'Które stanowisko? Są: ' + ', '.join(row.label for row in (named or bays)[:MAX_BAYS]) + '.')
+            bays = named
+        codes = set()
+        for bay in bays[:MAX_BAYS]:
+            slot = bridge.Slot(start_at=start.isoformat(), end_at=end.isoformat(), bay_ref=bay.ref)
+            result = await self.client.check_slot(slot)
+            if result.available:
+                return slot
+            codes |= {conflict.code for conflict in result.conflicts}
+        why = 'jest poza godzinami pracy' if codes == {'OUTSIDE_CALENDAR'} else 'jest zajęty'
+        raise Question('termin', f'Termin {start:%d.%m} o {start:%H:%M} {why}' + (f' na stanowisku {bays[0].label}' if self.bay else '') + '. Podaj inny.')
+
+    def _left(self):
+        """Seconds until AutoLogika forgets the preview, by its own clock."""
+        return datetime.fromisoformat(self.preview.expires_at).timestamp() - self.clock() - self.client.skew
+
+    async def _confirm(self, question, turn_id, channel):
+        async with self.lock:
+            preview = self.preview
+            if preview is None or question != preview.operation_id:
+                return self._reply('blad', 'To pytanie jest już nieaktualne. Przeczytaj dane jeszcze raz.')
+            if self._left() <= MIN_LEFT_SECONDS:
+                self.preview = None
+                return await self._unsettled() or await self._next()  # asks again, about a fresh preview
+            sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
+            earlier = any(row.operation_id == sent.operation_id for row in self.journal.open())
+            proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
+            self.journal.add(sent)  # before anything is sent; if this fails, nothing is sent
+            try:
+                outcome = await self.client.commit(preview, proof)
+            except BridgeError as exc:  # refused on this side, nothing went out
+                if not earlier:
+                    self.journal.remove(sent.operation_id)
+                return self._refused(exc)
+            if outcome.state == 'saved':
+                return self._saved(outcome.receipt)
+            if outcome.state == 'expired':
+                self.journal.remove(sent.operation_id)
+                self.preview = None
+                return await self._next()
+            if not earlier and outcome.error is not None and outcome.error.code in ANSWERED:
+                self.journal.remove(sent.operation_id)
+                return self._refused(outcome.error)
+            if outcome.state == 'not_saved':
+                return self._reply('potwierdz', 'Nie udało się zapisać. Spróbować jeszcze raz? ' + bridge.spoken(preview.display), wymaga_potwierdzenia=True)
+            return {'etap': 'nieznany_wynik', 'zapisano_w_autologice': None,
+                    'blad': 'Nie wiadomo, czy przyjęcie się zapisało. Nie dodawaj go drugi raz, zapytaj mnie o wynik za chwilę.'}
+
+    def _saved(self, receipt):
+        self.journal.remove(receipt.operation_id)
+        if self.question == receipt.operation_id:
+            self._reset()  # an intake left by an earlier conversation must not wipe what is being dictated now
+        start = datetime.fromisoformat(receipt.appointment.start_at).astimezone(WARSAW)
+        return {'etap': 'zapisano', 'zapisano_w_autologice': True, 'numer_zlecenia': receipt.order.order_number, 'klient': receipt.customer.name,
+                'auto': _car(bridge.VehicleCandidate(ref=receipt.vehicle.ref, version=1, make=receipt.vehicle.make, model=receipt.vehicle.model,
+                                                     plate=receipt.vehicle.plate, customer_ref=receipt.customer.ref)),
+                'usterka': receipt.order.complaint, 'termin_diagnostyki': f'{start:%Y-%m-%d %H:%M}'}

@@ -1,3 +1,14 @@
+## Niewydane — przyjęcie auta do AutoLogiki krok po kroku, CL-104 (2026-12-29)
+
+- `jarvis/intake_flow.py` łączy szkic przyjęcia, klienta Bridge i podpisane potwierdzenie. Szuka auta i klienta w bazie, wybiera pierwsze wolne stanowisko, czyta podsumowanie i zapisuje dopiero po „tak” właściciela na to konkretne pytanie.
+- Kilku podobnych klientów, inne auto pod tą rejestracją albo auto przypisane do kogoś innego to pytanie do właściciela, nigdy domysł. Każda poprawka unieważnia wcześniejsze pytanie.
+- „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
+- **Niepodłączone do rozmowy**: brak narzędzia dla modelu, ustawień, parowania i trwałego dziennika.
+
+Wykonane kontrole: `pytest -q` **1469 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (24) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
+
+Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku potrzebne będzie ręczne „sprawdziłem”, którego jeszcze nie ma.
+
 ## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
 
 - `jarvis/tool_catalog.py`: nazwa, argumenty, poziom ryzyka (odczyt, rozmowa, notatki, ruch w warsztacie), wymagane potwierdzenie, tryb cichy i dostępność w Siri są zapisane raz. Wcześniej te same listy były w czterech miejscach.
