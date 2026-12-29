@@ -21,10 +21,10 @@ from .intake_draft import QUESTIONS, WARSAW, Draft
 MIN_LEFT_SECONDS = 5       # a proof that would expire on its way is not worth sending
 MAX_BAYS = 20
 MAX_OPTIONS = 6
-# The request got a real answer, so no delayed copy of it can still arrive. Everything else leaves the operation open.
+# The request got a real refusal (contract: nothing was written), so no delayed copy of it can still arrive. Everything else
+# leaves the operation open, also a changed or restored database: there the owner has to check in AutoLogika (GPT-103).
 ANSWERED = {'INVALID_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'RATE_LIMITED', 'AMBIGUOUS_MATCH', 'DUPLICATE_RECENT', 'IDENTITY_CONFLICT',
-            'ACTIVE_ORDER_EXISTS', 'SLOT_CONFLICT', 'STALE_PREVIEW', 'CONFIRMATION_REQUIRED', 'CONFIRMATION_INVALID', 'IDEMPOTENCY_CONFLICT', 'BRIDGE_DISABLED',
-            'GENERATION_CHANGED', 'RECOVERY_REQUIRED'}
+            'ACTIVE_ORDER_EXISTS', 'SLOT_CONFLICT', 'STALE_PREVIEW', 'CONFIRMATION_REQUIRED', 'CONFIRMATION_INVALID', 'IDEMPOTENCY_CONFLICT', 'BRIDGE_DISABLED'}
 NEW = 'new'
 
 
@@ -275,6 +275,8 @@ class Intake:
                 truncated |= result.truncated
                 found.update({row.ref: row for row in result.matches})
         rows = list(found.values())
+        if truncated and len(rows) < 2:
+            raise Question('auto', 'AutoLogika pokazała tylko część pasujących aut. Podaj pełny VIN.')
         if not rows:
             return NEW
         if len(rows) > 1:
@@ -307,12 +309,15 @@ class Intake:
             raise Question('klient', f'{_car(self.vehicle)} jest w bazie przypisane do innego klienta niż {said["klient"]}.{more} '
                                      'Popraw klienta albo numer auta. Zmianę właściciela zrób w AutoLogice.')
         both = [row for ref, row in names.items() if ref in phones]
-        if len(both) == 1 and len(phones) == 1:
+        if len(both) == 1 and len(phones) == 1 and not by_phone.truncated:
             return both[0]
         rows = list({**phones, **names}.values())
+        cut = by_name.truncated or bool(by_phone and by_phone.truncated)
+        if not rows and cut:
+            raise Question('klient', 'AutoLogika pokazała tylko część pasujących klientów. Podaj pełne imię i nazwisko albo telefon.')
         if not rows:
             return NEW
-        many = by_name.truncated or bool(by_phone and by_phone.truncated) or len(rows) > MAX_OPTIONS
+        many = cut or len(rows) > MAX_OPTIONS
         raise Question('klient', ('Pasuje wielu klientów, najlepiej podaj telefon. ' if many else '') + 'Czy to ktoś z bazy, czy nowy klient?',
                        self._options('customer', rows, _person, new='nowy klient: ' + said['klient']))
 

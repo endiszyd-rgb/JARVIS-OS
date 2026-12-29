@@ -164,3 +164,12 @@ def test_without_autologika_the_tool_does_not_exist(tmp_path):
     server, script, _ = talk(tmp_path, [DATA], [END], paired=False)
     assert script.answers == [{'blad': 'Nieznane narzędzie'}] and script.optional_tools == () and not server.requests
     assert 'przyjecie_auta' not in json.dumps(live_voice.TOOLS) and 'przyjecie_auta' not in json.dumps(tool_catalog.declarations(siri=True))
+
+
+@pytest.mark.parametrize('extra, saved', [({'usterka': 'nie odpala'}, 0), ({'usun': 'marka'}, 0), ({'przebieg': 'dużo'}, 0), ({'wybor': '7'}, 0), ({'przebieg': 1000}, 0),
+                                          ({'usterka': SAID['usterka'], 'rejestracja': 'PO1234A'}, 1)])
+def test_data_bundled_with_save_is_read_first_unless_nothing_changed(tmp_path, extra, saved):
+    server, script, talk_ = talk(tmp_path, [DATA], [END, YES, {**SAVE, **extra}], [END])
+    assert server.saved() == saved and len(talk_.signed) == saved
+    if 'usterka' in extra and not saved:
+        assert script.answers[1]['wymaga_potwierdzenia'] is True and 'nie odpala' in script.answers[1]['pytanie']

@@ -1821,14 +1821,16 @@ def create_app(db_path=None, api_key=None):
                 'ogrzewanie':ogrzewanie}
         async def przyjecie_auta(args):
             action=args['akcja']
+            approved=live_voice.approval.get()   # (turn, the exact question answered), given only by Session
+            result=None
             if action=='odwolaj': result=await intake.cancel()
-            elif action=='zapisz':
-                approved=live_voice.approval.get()   # (turn, the exact question answered), given only by Session
-                result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
-            else:
+            elif action=='dane' or set(args)-{'akcja'}:
                 changes={k:v for k,v in args.items() if k in intake_draft.CHECKS}
                 if args.get('usun') in intake_draft.CHECKS: changes[args['usun']]=None
                 result=await intake.update(changes,choice=args.get('wybor'),bay='' if args.get('usun')=='stanowisko' else args.get('stanowisko'))
+            # data sent along with "zapisz": the same as already read may be saved, anything new is read first
+            if action=='zapisz' and (result is None or approved and intake.question==approved[1] and result.get('wymaga_potwierdzenia')):
+                result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
             if result.get('wymaga_potwierdzenia'):
                 result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
                 result['_pytanie']=intake.question

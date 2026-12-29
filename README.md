@@ -1,10 +1,10 @@
 ## Niewydane — przyjęcie auta w rozmowie głosowej, CL-104 (2026-12-29)
 
 - Nowe narzędzie `przyjecie_auta`: model przekazuje dyktowane dane, zadaje pytania i czyta podsumowanie. Zapisać może tylko wyraźne „tak” właściciela na ostatnio odczytane pytanie. Kontrola „tak” z bramy jest teraz wspólna: „tak” dla bramy nie zapisze auta i odwrotnie.
-- Model nie dostaje dowodu ani identyfikatora pytania i nie ma argumentu, którym mógłby potwierdzić. Powtórzone „zapisz” podaje wynik i nie zapisuje drugi raz.
+- Model nie dostaje dowodu ani identyfikatora pytania i nie ma argumentu, którym mógłby potwierdzić. Poprawka wysłana razem z „zapisz” jest najpierw czytana. Powtórzone „zapisz” podaje wynik i nie zapisuje drugi raz.
 - Narzędzie działa tylko w rozmowie na żywo w panelu, nie przez Siri ani telefon. **Bez sparowanej AutoLogiki model go nie widzi**, a parowania jeszcze nie ma, więc w programie nic się na razie nie zmienia.
 
-Wykonane kontrole: `pytest -q` **1499 PASS / 78 skip**, w tym `tests/test_intake_voice.py` (14) przez prawdziwy WebSocket JARVIS-a, z udawanym modelem i atrapą AutoLogiki.
+Wykonane kontrole: `pytest -q` **1510 PASS / 78 skip**, w tym `tests/test_intake_voice.py` (20) przez prawdziwy WebSocket JARVIS-a, z udawanym modelem i atrapą AutoLogiki.
 
 Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie sprawdza, czy model przeczytał podsumowanie słowo w słowo. Niedokończone przyjęcie przepada po zakończeniu rozmowy, także po ciszy w trybie czuwania.
 
@@ -15,9 +15,9 @@ Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie spraw
 - „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
 - Brakuje jeszcze ustawień, parowania i trwałego dziennika.
 
-Wykonane kontrole: `pytest -q` **1481 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (36) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
+Wykonane kontrole: `pytest -q` **1486 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (41) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 
-Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku potrzebne będzie ręczne „sprawdziłem”, którego jeszcze nie ma.
+Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku JARVIS blokuje kolejne przyjęcia, dopóki właściciel nie sprawdzi AutoLogiki. Przycisku „sprawdziłem” jeszcze nie ma.
 
 ## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
 
