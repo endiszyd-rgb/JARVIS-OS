@@ -358,6 +358,26 @@ def test_an_unsure_switch_off_is_repeated(client):
     assert day.at(12, 10, 2) == [OFF] and 'ponowione' in day.messages()[0] and day.at(12, 20, 1) == []
 
 
+def test_a_restart_in_the_middle_of_switching_off(client):
+    day = Day(client)
+    day.at(12, 10)
+    day.heat(minutes=600)
+    monitor = client.app_ref.state.burner_monitor
+    class Killed(BaseException):
+        pass
+    def die(request):
+        raise Killed
+    monitor.transport = httpx.MockTransport(die)
+    async def switch_off():
+        with pytest.raises(Killed):
+            await monitor.command(client.app_ref.state.burner_config(), False)
+    client.portal.call(switch_off)
+    monitor.transport = httpx.MockTransport(client.fake)
+    day.fresh()
+    assert day.at(12, 10, 1) == [OFF] and day.at(12, 10, 2) == []
+    assert day.heat(on=False, target=None).status_code == 200 and monitor.plan().until is None   # a confirmed one is not repeated
+
+
 def test_a_pause_skips_starts_but_not_switching_off(client):
     day = Day(client)
     day.at(10, 6, 30)

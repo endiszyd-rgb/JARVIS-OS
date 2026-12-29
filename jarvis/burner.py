@@ -505,16 +505,16 @@ class Monitor:
                     plan.after_on = state['armed'] and not state['fault'] and state['target'] is not None
                     plan.after_target = check_target(min(TARGET_MAX, max(TARGET_MIN, state['target']))) if plan.after_on else None
                 plan.until = now + minutes * 60
-            self._store(plan)  # first: heating without the end written down could go on for days
+            # First: heating without the end written down could go on for days, and so could "off" lost by a restart half-way.
+            self._store(plan if on else plan.model_copy(update={'until': 0.0}))
             try:
                 sent = await send_heat(config, on, target, ramp, self.transport)
             except HTTPException as exc:
                 if not getattr(exc, 'unsure', False):
                     self._store(old)
-                elif not on:  # it may not have arrived: repeat until it did
-                    self._store(plan.model_copy(update={'until': 0.0}))
-                # otherwise it may have arrived, so the end of heating stays written down
-                raise
+                raise  # otherwise nobody knows whether it arrived: what was written down stays
+            if not on:
+                self._store(plan)
             return sent, plan
 
     def pause(self, until):

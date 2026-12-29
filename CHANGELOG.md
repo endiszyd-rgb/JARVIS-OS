@@ -5,7 +5,7 @@
 - **Wolne:** „nie grzej do poniedziałku” wstrzymuje włączanie z harmonogramu do 60 dni; wyłączanie działa dalej. Ustawia to właściciel w panelu albo głosem.
 - Ręczne polecenie zastępuje to, czego harmonogram jeszcze nie wykonał. Zmieniony harmonogram liczy się od chwili zapisu.
 
-Wykonane kontrole: `pytest -q` **1633 PASS / 77 skip** (`tests/test_heating.py`, 24), vitest 228, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu, z symulatorem palnika.
+Wykonane kontrole: `pytest -q` **1634 PASS / 77 skip** (`tests/test_heating.py`, 25), vitest 228, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu, z symulatorem palnika.
 
 Ograniczenia: NOT_RUN z prawdziwym palnikiem, Gemini i Siri. Koniec grzania na czas i harmonogram wykonuje JARVIS: przy wyłączonym Raspberry palnik trzyma ostatnią nastawę. Gdy wyłączenie nie doszło, a ktoś potem włączył grzanie na panelu palnika, JARVIS po odzyskaniu kontaktu je wyłączy.
 
