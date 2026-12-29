@@ -172,6 +172,8 @@ if [ -n "$IMPORT_DB" ]; then
   fi
   rm -f "$DATA/jarvis.db-wal" "$DATA/jarvis.db-shm"
   install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$DATA/jarvis.db"
+  # a copy of the new data right away: without it a damaged file before the first night would bring back the old ones
+  install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$DATA/backups/imported-$(date +%Y%m%d-%H%M%S).sqlite3"
   say "Baza z komputera przeniesiona (JARVIS dostosuje ją do swojej wersji przy starcie, z kopią zapasową)."
 fi
 

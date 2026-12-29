@@ -69,7 +69,7 @@ tasks=$(curl -fsS -H "X-Jarvis-Key: WindowsOwnerKey_0123456789abcdefXYZ" "http:/
 echo "$tasks" | grep -q 'CI: zadanie z komputera'
 grep -q '^AUTOLOGIKA_URL=http://192.168.1.20:8787$' /etc/jarvis/jarvis.env
 grep -q '^JARVIS_DB=/var/lib/jarvis/jarvis.db$' /etc/jarvis/jarvis.env
-ls /var/lib/jarvis/backups/before-import-*.sqlite3 >/dev/null
+ls /var/lib/jarvis/backups/before-import-*.sqlite3 /var/lib/jarvis/backups/imported-*.sqlite3 >/dev/null
 if "$PKG/install.sh" --import-db /etc/hostname 2>/dev/null; then echo "zły plik bazy został przyjęty"; exit 1; fi
 
 step "5. Aktualizacja i powrót do poprzedniej wersji"

@@ -6,7 +6,7 @@
 - **Nieudane starty:** JARVIS próbuje co 10 s bez końca. Wcześniej poddawał się po 10 próbach.
 - **System → Komputer JARVIS-a** i „Jarvis, stan systemu”: wolne miejsce, temperatura, za niskie napięcie zasilacza, zegar i ostatnia nocna kopia.
 
-Wykonane kontrole: `pytest -q` **1588 PASS / 78 skip** (`tests/test_host.py`, 20), vitest 219, typecheck i build PASS. Pełna próba na arm64 z systemd (zawieszenie, uszkodzona baza) jest w `scripts/rpi_ci_check.sh` i uruchamia ją GitHub.
+Wykonane kontrole: `pytest -q` **1593 PASS / 78 skip** (`tests/test_host.py`, 25), vitest 219, typecheck i build PASS. Próba na arm64 z systemd na GitHubie (zawieszenie, uszkodzona baza, aktualizacja, powrót): PASS na pierwszej wersji tej zmiany.
 
 Ograniczenia: NOT_RUN na fizycznym Raspberry Pi. Przywrócona kopia jest z ostatniej nocy, więc późniejsze zadania i notatki przepadają. Kopie leżą na tej samej karcie: gdy karta padnie, padną razem z nią.
 

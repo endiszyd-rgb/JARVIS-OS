@@ -14,7 +14,7 @@ import sqlite3
 import sys
 
 CORRUPT, NOT_A_DATABASE = 11, 26
-COPIES = ('nightly-*.sqlite3', 'before-update-*.sqlite3', 'before-schema*.sqlite3')
+COPIES = ('nightly-*.sqlite3', 'before-update-*.sqlite3', 'before-schema*.sqlite3', 'before-import-*.sqlite3', 'imported-*.sqlite3')
 KEEP_DAMAGED = 3
 NOTE = 'restored.json'
 
@@ -32,11 +32,16 @@ def damaged(path, *, read_only=False):
 
 
 def _flush(path):
+    with open(path, 'rb+') as f:
+        os.fsync(f.fileno())
+
+
+def _flush_folder(path):
+    if os.name == 'nt':
+        return  # Windows has no such operation
     descriptor = os.open(path, os.O_RDONLY)
     try:
         os.fsync(descriptor)
-    except OSError:
-        pass  # folders cannot be flushed on every system
     finally:
         os.close(descriptor)
 
@@ -67,17 +72,20 @@ def repair(database: Path, folder: Path, now=None):
     shutil.copy2(database, kept)
     if side[0].is_file():
         shutil.copy2(side[0], Path(str(kept) + '-wal'))
+        _flush(Path(str(kept) + '-wal'))
+    _flush(kept)
+    _flush_folder(folder)  # the damaged file may be the only place with today's data: it is safe on the card before anything changes
     fresh = Path(str(database) + '.new')
     shutil.copyfile(copy, fresh)
     os.chmod(fresh, 0o600)
     _flush(fresh)
     note = database.with_name(NOTE)
     note.write_text(json.dumps({'copy': copy.name, 'copy_time': copy.stat().st_mtime, 'damaged': kept.name}), encoding='utf-8')
+    _flush(note)
     for path in side:  # they belong to the damaged file and would damage the copy
         path.unlink(missing_ok=True)
     os.replace(fresh, database)
-    if os.name != 'nt':
-        _flush(database.parent)
+    _flush_folder(database.parent)
     for old in sorted(folder.glob('uszkodzona-*.sqlite3'), reverse=True)[KEEP_DAMAGED:]:
         old.unlink(missing_ok=True)
         Path(str(old) + '-wal').unlink(missing_ok=True)

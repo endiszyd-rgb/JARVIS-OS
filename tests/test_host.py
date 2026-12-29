@@ -86,6 +86,31 @@ def test_a_damaged_copy_is_skipped_and_without_any_nothing_changes(place):
     assert db_check.repair(database, folder) == 'no-copy' and database.read_bytes() == broken
 
 
+@pytest.mark.parametrize('name', ['before-import-3.sqlite3', 'imported-3.sqlite3', 'before-update-3.sqlite3', 'before-schema19-x.sqlite3'])
+def test_every_kind_of_copy_counts_and_the_newest_wins(place, name):
+    database, folder = place
+    make(folder / name, 'last')
+    os.utime(folder / name, (2000, 2000))
+    spoil(database)
+    assert db_check.repair(database, folder) == 'restored' and note(database) == 'last'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='folders are flushed on Linux')
+def test_the_damaged_file_is_on_the_card_before_anything_is_replaced(place, monkeypatch):
+    database, folder = place
+    spoil(database)
+    Path(str(database) + '-wal').write_bytes(b'stare')
+    steps, fsync, unlink, replace = [], os.fsync, Path.unlink, os.replace
+    monkeypatch.setattr(db_check.os, 'fsync', lambda fd: (steps.append(Path(os.readlink(f'/proc/self/fd/{fd}')).name), fsync(fd))[1])
+    monkeypatch.setattr(Path, 'unlink', lambda self, **k: (steps.append('usun ' + self.name), unlink(self, **k))[1])
+    monkeypatch.setattr(db_check.os, 'replace', lambda a, b: (steps.append('podmien'), replace(a, b))[1])
+    assert db_check.repair(database, folder, datetime(2026, 12, 29, 3, 0)) == 'restored'
+    kept = 'uszkodzona-20261229-030000.sqlite3'
+    first = min(i for i, step in enumerate(steps) if step.startswith('usun') or step == 'podmien')
+    assert kept in steps[:first] and steps.index(kept) < steps.index('backups') < first
+    assert steps.index('jarvis.db.new') < first and steps[steps.index('podmien') + 1] == database.parent.name
+
+
 def test_a_busy_database_is_not_called_damaged(place, monkeypatch):
     database, folder = place
 
