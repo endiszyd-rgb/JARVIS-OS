@@ -127,6 +127,22 @@ def test_backup_script_makes_single_file_copies_and_rotates(tmp_path):
 
 
 @posix_only
+@pytest.mark.skipif(shutil.which('sqlite3') is None, reason='sqlite3 CLI not installed')
+def test_a_copy_made_with_a_late_clock_is_still_the_newest(tmp_path):
+    with sqlite3.connect(tmp_path / 'j.db') as connection:
+        connection.execute('CREATE TABLE t(x)')
+    folder = tmp_path / 'b'
+    folder.mkdir()
+    for number in range(3):
+        shutil.copy(tmp_path / 'j.db', folder / f'nightly-2030010{number}-000000.sqlite3')
+        os.utime(folder / f'nightly-2030010{number}-000000.sqlite3', (1893456000 + number,) * 2)   # 2030: ahead of the clock
+    before = set(folder.iterdir())
+    subprocess.run([str(RPI / 'backup.sh'), str(tmp_path / 'j.db'), str(folder), '2'], check=True, capture_output=True)
+    left = sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime)
+    assert len(left) == 2 and left[-1] not in before
+
+
+@posix_only
 def test_backup_script_without_database_is_a_no_op(tmp_path):
     result = subprocess.run([str(RPI / 'backup.sh'), str(tmp_path / 'missing.db'), str(tmp_path / 'b'), '3'], capture_output=True, text=True)
     assert result.returncode == 0 and not (tmp_path / 'b').exists()

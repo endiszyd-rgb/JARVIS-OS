@@ -69,6 +69,10 @@ def repair(database: Path, folder: Path, now=None):
     stamp = (now or datetime.now()).strftime('%Y%m%d-%H%M%S')
     side = [Path(str(database) + suffix) for suffix in ('-wal', '-shm')]
     kept = folder / f'uszkodzona-{stamp}.sqlite3'
+    number = 1
+    while kept.exists():  # the clock may have gone back to a moment already used
+        number += 1
+        kept = folder / f'uszkodzona-{stamp}-{number}.sqlite3'
     shutil.copy2(database, kept)
     if side[0].is_file():
         shutil.copy2(side[0], Path(str(kept) + '-wal'))
@@ -86,7 +90,9 @@ def repair(database: Path, folder: Path, now=None):
         path.unlink(missing_ok=True)
     os.replace(fresh, database)
     _flush_folder(database.parent)
-    for old in sorted(folder.glob('uszkodzona-*.sqlite3'), reverse=True)[KEEP_DAMAGED:]:
+    # never the one just kept: before the network time comes its name may look older than the others
+    others = sorted((p for p in folder.glob('uszkodzona-*.sqlite3') if p != kept), reverse=True)
+    for old in others[KEEP_DAMAGED - 1:]:
         old.unlink(missing_ok=True)
         Path(str(old) + '-wal').unlink(missing_ok=True)
     return 'restored'

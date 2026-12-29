@@ -86,6 +86,18 @@ def test_a_damaged_copy_is_skipped_and_without_any_nothing_changes(place):
     assert db_check.repair(database, folder) == 'no-copy' and database.read_bytes() == broken
 
 
+def test_the_file_just_kept_survives_a_clock_that_went_back(place):
+    database, folder = place
+    for day in (5, 6, 7):
+        (folder / f'uszkodzona-203001{day:02}-000000.sqlite3').write_bytes(b'x')
+    for number in (1, 2):
+        spoil(database)
+        broken = database.read_bytes()
+        assert db_check.repair(database, folder, datetime(2026, 1, 1)) == 'restored'
+        assert broken in [p.read_bytes() for p in folder.glob('uszkodzona-20260101-*.sqlite3')]
+        assert len(list(folder.glob('uszkodzona-*.sqlite3'))) == 3
+
+
 @pytest.mark.parametrize('name', ['before-import-3.sqlite3', 'imported-3.sqlite3', 'before-update-3.sqlite3', 'before-schema19-x.sqlite3'])
 def test_every_kind_of_copy_counts_and_the_newest_wins(place, name):
     database, folder = place
