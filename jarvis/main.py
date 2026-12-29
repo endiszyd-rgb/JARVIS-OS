@@ -2385,13 +2385,12 @@ def create_app(db_path=None, api_key=None):
         _,devices,heating=routine_parts()
         return any(d.enabled for d in devices) or heating.enabled and not heating.ready()
 
-    async def gate_now(source):
+    async def gate_now():
         """State read from the real gate, 'unknown' when it does not tell, None when there is no gate."""
-        with db() as c: gate_config,_=gate.load(c)
+        with db() as c: gate_config,revision=gate.load(c)
         if gate_config.driver in ('disabled','simulator'): return None
-        try: seen=await asyncio.wait_for(run_gate('status',source),5)
+        try: return await asyncio.wait_for(gate_controller.observe(gate_config,revision),5)
         except (HTTPException,asyncio.TimeoutError): return 'unknown'
-        return seen['state'] if seen['measured'] else 'unknown'  # without a sensor the state is only a guess from the last command
 
     async def run_routine(action,source):
         (config,_),devices,heating=await run_in_threadpool(routine_parts)
@@ -2412,7 +2411,7 @@ def create_app(db_path=None, api_key=None):
             else: steps.append((device.name,switch(device)))
         if heating.enabled and not heating.ready() and (part.heat_off if closing else part.heat): steps.append(('Ogrzewanie',heat()))
         done,problems=await routine.gather(steps,routine_running)
-        state=await gate_now(source)
+        state=await gate_now()
         result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
         remark=routine.gate_remark(closing,state)
         if remark: result['brama']=remark
@@ -2446,7 +2445,7 @@ def create_app(db_path=None, api_key=None):
         if burning:
             seen=await burner_monitor.poll_once(heating)
             heat={'online':seen is not None,'on':bool(seen and (seen['armed'] or seen['running'])),'target':seen['target'] if seen else None}
-        return report.evening(devices=states,heating=heat,gate=await gate_now('raport'),tasks=tasks_open,today=today,problems=problems)
+        return report.evening(devices=states,heating=heat,gate=await gate_now(),tasks=tasks_open,today=today,problems=problems)
 
     def store_report(c,kind,text):
         c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
@@ -2494,7 +2493,7 @@ def create_app(db_path=None, api_key=None):
             except Exception: return None  # noqa: BLE001 - unknown, neither on nor off
         chosen=routine.chosen(settings.po_godzinach,devices) if late else []
         states=await asyncio.gather(*(state_of(d) for d in chosen))
-        return watch.facts(settings,late=late,gate=await gate_now('czujność') if settings.brama.enabled else None,
+        return watch.facts(settings,late=late,gate=await gate_now() if settings.brama.enabled else None,
                            devices=[(d.id,d.name,on) for d,on in zip(chosen,states)],heating=heat,
                            problems=(await run_in_threadpool(host.report,dbfile.parent))['problems'] if settings.komputer.enabled else [])
 

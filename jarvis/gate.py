@@ -588,6 +588,20 @@ class Controller:
     def cancel(self, key):
         return self.pending.pop(key, None) is not None
 
+    async def observe(self, config, revision):
+        """The state really read from the gate, else 'unknown'. For looks nobody asked for: while a one-button gate may still
+        move, it is not read, because a sensor of one end would then hide the movement and "stop" would be refused."""
+        driver = self.driver(config, revision)
+        async with self.lock:
+            if self.moving_revision == revision and time.time() < self.running_until:
+                return 'unknown'
+            try:
+                result = await driver.status(self.settle(config))
+            except (httpx.HTTPError, network.NetworkDenied, TimeoutError, ValueError, OSError, HTTPException):
+                return 'unknown'
+            self.state.update(state=result['state'], measured=result.get('measured', False))
+        return result['state'] if result.get('measured') else 'unknown'
+
     async def execute(self, config, revision, action, *, source, actor, c_factory, audit, confirm_key=None, confirm_token=None):
         if action not in ACTIONS:
             raise HTTPException(422, 'Unknown gate action')

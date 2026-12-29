@@ -4,9 +4,10 @@
 - **Włączone po godzinach:** wybrane światła i urządzenia oraz ogrzewanie. Grzanie na czas jest pomijane, bo samo się skończy.
 - **Komputer JARVIS-a:** mało miejsca, przegrzanie, słaby zasilacz, brak kopii.
 - Ustawienia: Powiadomienia → JARVIS sam zwróci uwagę. Domyślnie wszystko jest wyłączone. JARVIS sprawdza co 5 minut, mówi raz i niczego sam nie przełącza. Nieudany odczyt nie znaczy ani „otwarte”, ani „zamknięte”.
+- Bramy na jeden przycisk JARVIS nie odczytuje sam z siebie, dopóki może jeszcze jechać. Inaczej taki odczyt odebrałby możliwość zatrzymania jej głosem.
 - **Poprawka raportu wieczornego i procedury zamykania:** brama bez czujnika miała po wysłaniu „zamknij” stan zapamiętany i raport mówił „Sprawdzone: brama zamknięta”, choć nikt tego nie odczytał. Teraz mówi „Nie wiem, czy brama jest zamknięta”, a w panelu i w rozmowie stan ma dopisek „prawdopodobnie”.
 
-Wykonane kontrole: `pytest -q` **1718 PASS / 77 skip** (`tests/test_watch.py`, 18), vitest 249, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+Wykonane kontrole: `pytest -q` **1719 PASS / 77 skip** (`tests/test_watch.py`, 18), vitest 249, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
 
 Ograniczenia: NOT_RUN z prawdziwą bramą, czujnikiem, światłami, palnikiem i telefonem. Bez czujnika położenia JARVIS nie ostrzeże o otwartej bramie. Zamknięcia i ponownego otwarcia między dwoma sprawdzeniami nie zauważy. Po restarcie trwający problem zgłosi jeszcze raz.
 
