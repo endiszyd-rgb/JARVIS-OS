@@ -1,9 +1,19 @@
+## Niewydane — przyjęcie auta w rozmowie głosowej, CL-104 (2026-12-29)
+
+- Nowe narzędzie `przyjecie_auta`: model przekazuje dyktowane dane, zadaje pytania i czyta podsumowanie. Zapisać może tylko wyraźne „tak” właściciela na ostatnio odczytane pytanie. Kontrola „tak” z bramy jest teraz wspólna: „tak” dla bramy nie zapisze auta i odwrotnie.
+- Model nie dostaje dowodu ani identyfikatora pytania i nie ma argumentu, którym mógłby potwierdzić. Powtórzone „zapisz” podaje wynik i nie zapisuje drugi raz.
+- Narzędzie działa tylko w rozmowie na żywo w panelu, nie przez Siri ani telefon. **Bez sparowanej AutoLogiki model go nie widzi**, a parowania jeszcze nie ma, więc w programie nic się na razie nie zmienia.
+
+Wykonane kontrole: `pytest -q` **1499 PASS / 78 skip**, w tym `tests/test_intake_voice.py` (14) przez prawdziwy WebSocket JARVIS-a, z udawanym modelem i atrapą AutoLogiki.
+
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie sprawdza, czy model przeczytał podsumowanie słowo w słowo. Niedokończone przyjęcie przepada po zakończeniu rozmowy, także po ciszy w trybie czuwania.
+
 ## Niewydane — przyjęcie auta do AutoLogiki krok po kroku, CL-104 (2026-12-29)
 
 - `jarvis/intake_flow.py` łączy szkic przyjęcia, klienta Bridge i podpisane potwierdzenie. Szuka auta i klienta w bazie, wybiera pierwsze wolne stanowisko, czyta podsumowanie i zapisuje dopiero po „tak” właściciela na to konkretne pytanie.
 - Kilku podobnych klientów, inne auto pod tą rejestracją albo auto przypisane do kogoś innego to pytanie do właściciela, nigdy domysł. Każda poprawka unieważnia wcześniejsze pytanie.
 - „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
-- **Niepodłączone do rozmowy**: brak narzędzia dla modelu, ustawień, parowania i trwałego dziennika.
+- Brakuje jeszcze ustawień, parowania i trwałego dziennika.
 
 Wykonane kontrole: `pytest -q` **1481 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (36) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
 

@@ -528,6 +528,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 | 2026-12-28 | CL-102 (RECENZJA) | Jeden opis narzędzi głosowych (jarvis/tool_catalog.py) i sprawdzanie argumentów przed wykonaniem. Statusy M0–M8 bez zmian. | pytest 1292 PASS / 78 skip. Prawdziwy model Google: NOT_RUN. | gałąź feature/cl-102-katalog | recenzja ChatGPT |
 | 2026-12-28 | CL-103 (RECENZJA) | Klient AutoLogika Bridge v1 (jarvis/bridge.py) według kontraktu GPT-103; niepodłączony. Statusy M0–M8 bez zmian. | pytest 1275 PASS / 78 skip na atrapie zgodnej z OpenAPI. Prawdziwy Bridge: NOT_RUN. | gałąź feature/cl-103-bridge | recenzja ChatGPT; próby na żywo po GPT-102 i GPT-104 |
 | 2026-12-29 | CL-104 (RECENZJA) | Przyjęcie auta krok po kroku (jarvis/intake_flow.py): szkic, wyszukanie, podsumowanie, zapis po „tak”; niepodłączone. Statusy M0–M8 bez zmian. | pytest 1481 PASS / 78 skip na atrapie zgodnej z OpenAPI. Prawdziwy Bridge i głos: NOT_RUN. | gałąź feature/cl-104-rozmowa | recenzja; podłączenie do rozmowy |
+| 2026-12-29 | CL-104, CL-106 (RECENZJA) | Przyjęcie auta w rozmowie głosowej (narzędzie przyjecie_auta), wspólna kontrola „tak”; ukryte do czasu parowania z AutoLogiką. Statusy M0–M8 bez zmian. | pytest 1499 PASS / 78 skip. Gemini, mikrofon, prawdziwy Bridge: NOT_RUN. | gałąź feature/cl-104-glos | recenzja; ustawienia, parowanie, trwały dziennik |
 
 ## Blokady i decyzje użytkownika
 
