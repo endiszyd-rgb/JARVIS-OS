@@ -93,6 +93,7 @@ def repair(database: Path, folder: Path, now=None):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # a console without Polish letters must not end the start
     result = repair(Path(sys.argv[1]), Path(sys.argv[2]))
     print({'restored': 'Baza była uszkodzona: przywrócono ostatnią dobrą kopię, uszkodzony plik jest w folderze kopii.',
            'no-copy': 'Baza jest uszkodzona i nie ma dobrej kopii: nic nie zmieniono.',

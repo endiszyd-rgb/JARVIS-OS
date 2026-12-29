@@ -136,9 +136,9 @@ def test_a_power_cut_during_the_repair_loses_nothing(place, monkeypatch, step):
 def test_it_runs_as_a_plain_file_without_our_libraries(place):
     database, folder = place
     spoil(database)
-    result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), str(database), str(folder)], capture_output=True, text=True, encoding='utf-8', env={**os.environ, 'PYTHONUTF8': '1'})
+    result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), str(database), str(folder)], capture_output=True, text=True, encoding='utf-8', env={**os.environ, 'PYTHONIOENCODING': 'ascii'})
     assert result.returncode == 0, result.stderr
-    assert note(database) == 'new2'
+    assert 'przywrócono' in result.stdout and note(database) == 'new2'
 
 
 def test_the_owner_is_told_once_that_the_database_was_replaced(tmp_path):
@@ -176,6 +176,7 @@ def test_the_clock_is_not_trusted_before_the_network_time(tmp_path):
     assert host.clock_trusted(tmp_path) is True
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='the Raspberry folder has a colon in its name')
 @pytest.mark.parametrize('bits, expected', [('0', (False, False)), ('50005', (True, True)), ('50000', (False, True)), ('80008', (False, False)), ('x', None)])
 def test_supply_problems_are_read_from_the_raspberry(tmp_path, bits, expected):
     folder = tmp_path / 'sys/devices/platform/soc/soc:firmware'
