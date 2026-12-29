@@ -29,7 +29,7 @@ Ograniczenia: NOT_RUN z prawdziwym urządzeniem Setti/Tuya, Shelly, Home Assista
 - Zakończenie rozmowy czeka na trwający zapis. Spóźnione „tak” po jej końcu niczego nie zapisuje.
 - Nadal ukryte do czasu parowania z AutoLogiką.
 
-Wykonane kontrole: `pytest -q` **1525 PASS / 78 skip**, w tym `tests/test_intake_resume.py` (15).
+Wykonane kontrole: `pytest -q` **1529 PASS / 78 skip**, w tym `tests/test_intake_resume.py` (19).
 
 Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. Odłożone szkice są tylko w pamięci: restart JARVIS-a je usuwa. Przyjęcia wysłanego z nieznanym wynikiem nie da się wznowić w innej rozmowie; jeśli się nie zapisało, trzeba je podyktować od nowa. Przycisku „sprawdziłem” jeszcze nie ma.
 

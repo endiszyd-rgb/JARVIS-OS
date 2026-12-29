@@ -93,6 +93,20 @@ def test_an_entry_closed_by_the_owner_releases_the_same_conversation(store):
     run(scenario())
 
 
+def test_a_yes_after_the_owner_closed_the_entry_asks_afresh(store):
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), StoredJournal(store)
+        talk_ = Talk(server, journal)
+        await talk_.intake.update(SAID)
+        lost(server, saved=False)
+        await talk_.yes()
+        old = talk_.intake.question
+        journal.remove(old)
+        assert (await talk_.yes())['wymaga_potwierdzenia'] is True and talk_.intake.question not in (None, old)
+        assert len(talk_.signed) == 1
+    run(scenario())
+
+
 def pair(server, parking, owner='owner'):
     talk_ = Talk(server)
     talk_.intake.attach(parking, owner)
@@ -161,6 +175,58 @@ def test_closing_waits_for_a_save_in_progress():
         await asyncio.sleep(0)
         await talk_.intake.close()
         assert (await saving)['etap'] == 'zapisano' and parking.waiting('owner') == [] and server.saved() == 1
+    run(scenario())
+
+
+def test_a_yes_that_comes_while_closing_waits_starts_no_second_save():
+    async def scenario():
+        server, parking = Workshop([JAN], [JEEP]), intake_draft.Parking()
+        talk_ = pair(server, parking)
+        await talk_.intake.update(SAID)
+        go, commit, calls = asyncio.Event(), talk_.intake.client.commit, []
+
+        async def slow(*args):
+            calls.append(1)
+            await go.wait()
+            return await commit(*args)
+        talk_.intake.client.commit = slow
+        question = talk_.intake.question
+        saving = asyncio.create_task(talk_.yes())
+        await asyncio.sleep(0.01)
+        closing = asyncio.create_task(talk_.intake.close())
+        await asyncio.sleep(0.01)
+        assert (await talk_.intake.confirm(question, 'turn_9', 'voice'))['etap'] == 'blad' and not closing.done()
+        go.set()
+        await closing
+        assert (await saving)['etap'] == 'zapisano' and calls == [1] and parking.waiting('owner') == []
+    run(scenario())
+
+
+@pytest.mark.parametrize('why', ['saved', 'vanished'])
+def test_an_intake_settled_elsewhere_is_never_offered_for_saving_again(store, why):
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), StoredJournal(store)
+        one, two = Talk(server, journal), Talk(server, journal)
+        await one.intake.update(SAID)
+        lost(server, saved=True)
+        down = lambda r, b: httpx.ConnectError('x')  # noqa: E731
+        server.hooks['/operations/{operation_id}'] = down
+        await one.yes()
+        del server.hooks['/operations/{operation_id}']
+        if why == 'saved':   # the other conversation read the receipt and closed the entry
+            assert (await two.intake.update({'klient': 'Ewa Nowak'}))['poprzednie_przyjecia'][0]['etap'] == 'zapisano'
+        else:                # the entry is gone and nobody knows why
+            journal.remove(one.intake.question)
+            journal.settled.clear()
+        assert journal.open() == []
+        server.hooks['/operations/{operation_id}'] = down
+        for _ in range(2):
+            answer = await one.intake.update(SAID)
+            assert answer['etap'] == ('zapisano' if why == 'saved' else 'nieznany_wynik')
+            if why == 'saved':
+                assert one.intake.draft.fields == {}
+                break
+        assert len(server.sent('/intake/preview')) == 1 and server.saved() == 1
     run(scenario())
 
 
