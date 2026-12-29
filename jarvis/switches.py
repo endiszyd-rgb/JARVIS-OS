@@ -123,6 +123,11 @@ class Config(Strict):
         names = [' '.join(words(d.name)) for d in self.devices]
         if len(set(names)) != len(names) or len({d.id for d in self.devices}) != len(self.devices):
             raise ValueError('dwa urządzenia mają tę samą nazwę')
+        commands = [command for d in self.devices for command in _commands(d)]
+        if len(set(commands)) != len(commands):
+            raise ValueError('to samo urządzenie jest na liście dwa razy pod różnymi nazwami')
+        if set(commands) & {_same_url(d.http.status_url) for d in self.devices if d.http is not None and d.http.status_url}:
+            raise ValueError('adres stanu jest taki sam jak adres polecenia, więc samo sprawdzanie stanu przełączałoby urządzenie')
         return self
 
     def masked(self):
@@ -133,6 +138,20 @@ class Config(Strict):
                     device[section][name + '_set'] = bool(device[section][name])
                     device[section][name] = gate.SECRET_MASK if device[section][name] else ''
         return data
+
+
+def _same_url(url):
+    parsed = httpx.URL(url)
+    return (*_origin(url), parsed.path, tuple(sorted(parsed.params.multi_items())))
+
+
+def _commands(device):
+    """What the device is physically reached by; each entry belongs to one device only."""
+    if device.driver == 'http':
+        return {_same_url(url) for url in (device.http.on_url, device.http.off_url) if url}
+    if device.driver == 'tuya_local':
+        return {('tuya', device.tuya_local.device_id, device.tuya_local.dp)}
+    return {('ha', device.home_assistant.url, device.home_assistant.entity_id)}
 
 
 def words(text):
@@ -195,8 +214,10 @@ def _place(section, block):
 
 
 def _targets(block):
-    """(origin, path) of every command address: a relay is the same one whatever the query says (``turn=on``, ``turn=toggle``)."""
-    return {(*_origin(block[name]), httpx.URL(block[name]).path) for name in ('on_url', 'off_url', 'open_url', 'close_url', 'stop_url') if block.get(name)}
+    """(origin, path) of every address that may move something: a relay is the same one whatever the query says (``turn=on``,
+    ``turn=toggle``). The switch's own state address counts too, because reading it is also a request to that relay."""
+    return {(*_origin(block[name]), httpx.URL(block[name]).path) for name in ('on_url', 'off_url', 'status_url', 'open_url', 'close_url', 'stop_url')
+            if block.get(name) and (name != 'status_url' or 'on_url' in block)}
 
 
 def reserved(device: Device, gate_config, burner_config):
@@ -216,7 +237,7 @@ def reserved(device: Device, gate_config, burner_config):
 
 
 def check(config: Config, gate_config, burner_config):
-    """Called when saving and again before a command: the gate may have been moved to this device later."""
+    """Called when saving and again before every command and state reading: the gate may have been moved to this device later."""
     for device in config.devices:
         what = reserved(device, gate_config, burner_config)
         if what:
@@ -318,20 +339,21 @@ class Controller:
 
     async def set(self, device, on):
         """What really happened: {'wyslano': bool, 'stan': True/False/None}. ``stan`` is read after the command."""
-        lock = self.locks.setdefault(device.id, asyncio.Lock())
+        place = frozenset(_commands(device))  # not the id: the device may be removed and added again meanwhile
+        lock = self.locks.setdefault(place, asyncio.Lock())
         async with lock:
             try:
                 engine = self.make(device)
                 toggles = device.driver == 'http' and device.http.toggles
                 if toggles:
-                    if self.clock() - self.toggled.get(device.id, -TOGGLE_SETTLE_SECONDS) < TOGGLE_SETTLE_SECONDS:
+                    if self.clock() - self.toggled.get(place, -TOGGLE_SETTLE_SECONDS) < TOGGLE_SETTLE_SECONDS:
                         raise HTTPException(409, 'sygnał poszedł przed chwilą, odczekaj, aż urządzenie skończy')
                     before = await self._read(engine)
                     if before is None:
                         raise HTTPException(502, 'nie znam stanu, a ten sam sygnał włącza i wyłącza')
                     if before is on:
                         return {'wyslano': False, 'stan': on}
-                    self.toggled[device.id] = self.clock()  # before sending: a lost answer does not mean a lost signal
+                    self.toggled[place] = self.clock()  # before sending: a lost answer does not mean a lost signal
                 await engine.command('open' if on else 'close', {})
             except (HTTPException, httpx.HTTPError, OSError, TimeoutError, ValueError) as exc:
                 if isinstance(exc, HTTPException) and exc.status_code == 409:

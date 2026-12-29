@@ -81,8 +81,8 @@ def press(c, name, on, **more):
     ('światło w biurze', ['Biuro']), ('halogen', []), ('komputer', ['Komputer w biurze']), ('biuro', ['Biuro']), ('Biurko', ['Biurko']), ('lampę na hali', ['Hala lewa', 'Hala prawa']), ('hala lewa', ['Hala lewa']),
     ('komputer w biurze', ['Komputer w biurze']), ('wyłączone', []), ('garaż', []), ('', []), ('światło', ['Biuro', 'Biurko', 'Hala lewa', 'Hala prawa'])])
 def test_a_name_is_found_by_its_words(said, expected):
-    http = {'on_url': 'http://192.168.1.5/on', 'off_url': 'http://192.168.1.5/off'}
-    config = switches.Config.model_validate({'devices': [{'name': n, 'kind': k, 'driver': 'http', 'http': http, 'enabled': n != 'Garaż'} for n, k in (
+    http = lambda n: {'on_url': f'http://192.168.1.5/{n}/on', 'off_url': f'http://192.168.1.5/{n}/off'}  # noqa: E731
+    config = switches.Config.model_validate({'devices': [{'name': n, 'kind': k, 'driver': 'http', 'http': http(n), 'enabled': n != 'Garaż'} for n, k in (
         ('Biuro', 'light'), ('Biurko', 'light'), ('Hala lewa', 'light'), ('Hala prawa', 'light'), ('Komputer w biurze', 'computer'), ('Garaż', 'light'))]})
     assert [d.name for d in switches.find(config, said)] == expected
 
@@ -124,6 +124,8 @@ def test_the_gate_and_the_burner_cannot_be_added_as_switches(client, box):
     assert switches.reserved(http('http://192.168.1.9:80/relay/0?turn=toggle'), G, B) == 'brama'
     assert switches.reserved(http('http://192.168.1.9/relay/1?turn=on'), G, B) is None   # another relay of the same controller
     assert switches.reserved(http('http://192.168.1.20/api/heat'), G, B) == 'palnik'
+    for url, what in (('http://192.168.1.9/relay/0?turn=on', 'brama'), ('http://192.168.1.20/api/state', 'palnik')):   # reading it would act too
+        assert switches.reserved(make(driver='http', http={'on_url': 'http://192.168.1.5/on', 'status_url': url}), G, B) == what
     assert switches.reserved(make(driver='tuya_local', tuya_local={'device_id': 'gate1', 'address': '192.168.1.77'}), G, B) == 'brama'
     assert switches.reserved(make(driver='tuya_local', tuya_local={'device_id': 'x', 'address': '192.168.1.10'}), G, B) == 'brama'
     assert switches.reserved(make(driver='home_assistant', home_assistant={'entity_id': 'switch.brama'}), G, B) == 'brama'
@@ -133,6 +135,38 @@ def test_the_gate_and_the_burner_cannot_be_added_as_switches(client, box):
     moved = client.put('/api/v1/devices/gate/config', headers=HEAD, json={'revision': revision, 'config': {'driver': 'http', 'pulse': True, 'http': {'open_url': box.url + '/a/on'}}})
     assert moved.status_code == 200
     assert press(client, 'Lampa', True).status_code == 422 and box.calls == []
+
+
+def test_reading_the_state_never_moves_a_gate_configured_later(client, box):
+    device = lamp(box, 'Lampa', 'a')
+    device['http']['status_url'] = box.url + '/gate/press'
+    assert put(client, device).status_code == 200
+    revision = client.get('/api/v1/devices/gate/config', headers=HEAD).json()['revision']
+    client.put('/api/v1/devices/gate/config', headers=HEAD, json={'revision': revision, 'config': {'driver': 'http', 'pulse': True, 'http': {'open_url': box.url + '/gate/press'}}})
+    assert client.get('/api/v1/devices/switches/' + ids(client)['Lampa'], headers=HEAD).status_code == 422
+    talk(client, [{'akcja': 'stan'}], [END])
+    assert box.calls == []
+
+
+def test_one_device_is_listed_once_and_its_state_address_does_not_switch_it(client, box):
+    assert 'dwa razy' in put(client, pc(box), pc(box, name='Serwer')).json()['detail']
+    tuya = {'driver': 'tuya_local', 'tuya_local': {'device_id': 'd', 'address': '192.168.1.5', 'dp': 1}}
+    assert put(client, {'name': 'Jeden', **tuya}, {'name': 'Dwa', **tuya}).status_code == 422
+    assert put(client, {'name': 'Jeden', **tuya}, {'name': 'Dwa', **tuya, 'tuya_local': {**tuya['tuya_local'], 'dp': 2}}).status_code == 200
+    for path in ('a/on', 'b/off'):   # its own command or another device's
+        device = lamp(box, 'Biuro', 'a')
+        device['http']['status_url'] = f'{box.url}/{path}'
+        assert 'adres stanu' in put(client, device, lamp(box, 'Hala', 'b')).json()['detail']
+
+
+def test_adding_the_computer_again_does_not_reset_the_pause(box):
+    async def scenario():
+        controller = switches.Controller()
+        await controller.set(switches.Device.model_validate(pc(box)), True)
+        with pytest.raises(HTTPException) as again:
+            await controller.set(switches.Device.model_validate(pc(box, name='Nowy')), False)
+        assert again.value.status_code == 409 and box.states['pc'] is True
+    asyncio.run(scenario())
 
 
 # ------------------------------------------------------------------ commands

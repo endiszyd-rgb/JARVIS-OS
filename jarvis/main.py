@@ -1850,7 +1850,7 @@ def create_app(db_path=None, api_key=None):
             if not chosen: return {'blad':'Nie ma takiego urządzenia','dostepne':[d.name for d in devices]}
             if action=='stan':
                 async def read(device):
-                    try: value=await switch_controller.state(device)
+                    try: value=await read_switch(device)
                     except HTTPException as exc: return str(exc.detail).split(': ',1)[-1]
                     return {True:'włączone',False:'wyłączone',None:'urządzenie nie podaje stanu'}[value]
                 return {'stan':dict(zip([d.name for d in chosen],await asyncio.gather(*(read(d) for d in chosen))))}
@@ -2202,8 +2202,15 @@ def create_app(db_path=None, api_key=None):
     def switch_config():
         with db() as c: return switches.load(c)[0]
 
-    async def run_switch(device,on,source):
+    def check_switch(device):
         with db() as c: switches.check(switches.Config(devices=[device]),gate.load(c)[0],burner.load(c)[0])
+
+    async def read_switch(device):
+        check_switch(device)
+        return await switch_controller.state(device)
+
+    async def run_switch(device,on,source):
+        check_switch(device)
         try: result=await switch_controller.set(device,on)
         except HTTPException as exc:
             with db() as c: audit(c,'switch.failed',{'id':device.id,'on':on,'source':source,'status':exc.status_code})
@@ -2222,7 +2229,7 @@ def create_app(db_path=None, api_key=None):
 
     @api.get('/devices/switches/{ident}',dependencies=[Depends(auth)])
     async def switch_state(ident:str):
-        return {'on':await switch_controller.state(switch_by_id(ident))}
+        return {'on':await read_switch(switch_by_id(ident))}
 
     @api.post('/devices/switches/{ident}',dependencies=[Depends(auth)])
     async def switch_set(ident:str,body:SwitchSet):
