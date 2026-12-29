@@ -70,7 +70,8 @@ def done(c):
 
 
 def mark(c, kind, day):
-    _put(c, DONE, {**done(c), kind: day})
+    already = done(c)
+    _put(c, DONE, {**already, kind: max(day, already.get(kind, ''))})  # never back: a new hour must not repeat today's report
 
 
 def save(c, incoming, expected_revision, now):

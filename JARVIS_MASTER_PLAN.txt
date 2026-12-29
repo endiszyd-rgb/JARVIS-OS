@@ -537,7 +537,7 @@ Wszystkie funkcje są w zakresie: AI tekst/głos, pamięć i edycja pamięci, zm
 | 2026-12-29 | CL-302, część 1 (RECENZJA) | Ogrzewanie: wyłączenie ponawiane do skutku, grzanie na czas, wstrzymanie harmonogramu. Statusy M0–M8 bez zmian. | pytest 1634 PASS / 77 skip; vitest 228. Prawdziwy palnik: NOT_RUN. | gałąź feature/cl-302-ogrzewanie | recenzja; próba na palniku właściciela |
 | 2026-12-29 | Sprint 1, całość (RECENZJA) | PR #14–#28 połączone, w tym CL-305; powrót do 0.25.0 zachowuje bramę. Statusy M0–M8 bez zmian. | pytest 1668 PASS / 77 skip; vitest 234; aktualizacja z 0.25.0 i powrót na wspólnej bazie PASS. Urządzenia: NOT_RUN. | gałąź integracja/sprint-1 | zgoda właściciela na scalenie |
 | 2026-12-29 | CL-503 (RECENZJA) | Otwieranie i zamykanie warsztatu jednym poleceniem (jarvis/routine.py), bez ruszania bramy. Statusy M0–M8 bez zmian. | pytest 1682 PASS / 77 skip; vitest 239. Prawdziwe urządzenia: NOT_RUN. | gałąź feature/cl-503-otwarcie-zamkniecie | recenzja; próba z urządzeniami właściciela |
-| 2026-12-29 | CL-502 (RECENZJA) | Raport poranny i wieczorny w panelu, na telefonie i głosem (jarvis/report.py). Statusy M0–M8 bez zmian. | pytest 1699 PASS / 77 skip; vitest 244. Prawdziwy telefon i urządzenia: NOT_RUN. | gałąź feature/cl-502-raporty | recenzja; próba na telefonie właściciela |
+| 2026-12-29 | CL-502 (RECENZJA) | Raport poranny i wieczorny w panelu, na telefonie i głosem (jarvis/report.py). Statusy M0–M8 bez zmian. | pytest 1700 PASS / 77 skip; vitest 244. Prawdziwy telefon i urządzenia: NOT_RUN. | gałąź feature/cl-502-raporty | recenzja; próba na telefonie właściciela |
 
 ## Blokady i decyzje użytkownika
 

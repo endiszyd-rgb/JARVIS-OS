@@ -61,6 +61,14 @@ def test_a_late_evening_report_is_caught_up_after_midnight(client):  # noqa: F81
     assert len(tick(client, at(16, 0, 6))) == 2
 
 
+def test_a_new_hour_does_not_repeat_the_report_of_that_day(client):  # noqa: F811
+    client.app.state.reporter.clock = at(10, 12).timestamp
+    setup(client)
+    assert len(tick(client, at(11, 7, 31))) == 1
+    setup(client, revision=1, poranny={'time': '09:00'})
+    assert len(tick(client, at(11, 9, 1))) == 1 and len(tick(client, at(14, 9, 1))) == 2
+
+
 def test_nothing_is_sent_by_an_untrusted_clock(client):  # noqa: F811
     client.app.state.reporter.clock = at(10, 12).timestamp
     setup(client)
