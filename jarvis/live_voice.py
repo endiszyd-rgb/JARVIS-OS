@@ -446,7 +446,8 @@ class Session:
         action is open, that question has been spoken, and a clear "tak" from the owner was transcribed after it.
         Silence, workshop noise and unclear speech mean no: the tool asks again instead of acting."""
         refused = {k: v for k, v in args.items() if k != 'potwierdzone'}
-        claimed = args.get('potwierdzone') is True or 'confirms' in tool_catalog.BY_NAME[name]
+        # a tool without that flag is confirmed by repeating the same command, or by the action named in ``confirms``
+        claimed = args.get('potwierdzone') is True or 'potwierdzone' not in tool_catalog.BY_NAME[name]['parameters']['properties']
         if not claimed or prompt is None or prompt['name'] != name or prompt['turn'] == prompt['asked'] or prompt['action'] != args.get('akcja'):
             return refused
         deadline = time.monotonic() + TRANSCRIPT_WAIT_SECONDS  # the transcript may arrive just after the model's call

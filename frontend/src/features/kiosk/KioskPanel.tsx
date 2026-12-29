@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Camera, Check, Mic, MicOff, PackageSearch, Send, X } from 'lucide-react'
 import { ApiError, apiRequest } from '../../api'
 import { GateTile } from '../gate/GateTile'
+import { SwitchesTile } from '../switches/SwitchesTile'
 import { CameraView, readCameras } from '../cameras/CamerasPanel'
 import type { CameraList } from '../cameras/CamerasPanel'
 import { TodayCard } from '../workshop/TodayCard'
@@ -10,7 +11,7 @@ import { recognitionConstructor } from '../voice/recognition'
 import type { RecognitionLike } from '../voice/recognition'
 import './kiosk.css'
 
-interface Props { credential: string; onUnauthorized: () => void; workshopData: boolean }
+interface Props { credential: string; onUnauthorized: () => void; workshopData: boolean; owner?: boolean }
 interface Reply { reply: string; handled?: boolean; device?: { status?: string } }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -33,7 +34,7 @@ function speak(text: string) {
 }
 
 /** One screen for the workshop floor or a phone: talk to Jarvis, gate, cameras and today's work. */
-export function KioskPanel({ credential, onUnauthorized, workshopData }: Props) {
+export function KioskPanel({ credential, onUnauthorized, workshopData, owner = false }: Props) {
   const [listening, setListening] = useState(false)
   const [heard, setHeard] = useState('')
   const [reply, setReply] = useState<Reply | null>(null)
@@ -106,6 +107,7 @@ export function KioskPanel({ credential, onUnauthorized, workshopData }: Props) 
       </div>}
     </section>
     <GateTile credential={credential} onUnauthorized={onUnauthorized} />
+    {owner && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
     {shown.length > 0 && cameras && <section className="panel" aria-labelledby="kiosk-cameras-title">
       <h2 className="panel-heading" id="kiosk-cameras-title"><Camera aria-hidden="true" />Kamery</h2>
       <div className="camera-grid kiosk-cameras">{shown.map(item => <CameraView key={item.id} camera={item} credential={credential} refreshMs={Math.max(cameras.refresh_ms, 2000)} running onUnauthorized={stableUnauthorized} onOpen={() => { window.location.hash = '#/cameras' }} />)}</div>

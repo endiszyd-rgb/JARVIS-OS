@@ -1,3 +1,15 @@
+## Niewydane — światła, gniazdka i komputery, CL-304 (2026-12-29)
+
+- Ustawienia → Urządzenia: właściciel dodaje światła, gniazdka, komputery i inne włączniki po nazwie. Połączenia: Setti/Tuya w sieci lokalnej (z wyszukiwaniem i pobraniem klucza), adres HTTP (Shelly, Tasmota, ESP32) i Home Assistant. Przyciski są na Pulpicie i w widoku Warsztat.
+- Głosem i przez Siri: „zgaś światło w biurze”, „włącz wszystkie światła”, „co jest włączone”. Gdy nazwa pasuje do kilku urządzeń, JARVIS pyta.
+- JARVIS podaje stan odczytany z urządzenia. Gdy go nie zna, mówi tylko, że wysłał polecenie.
+- Przycisk zasilania komputera (jeden sygnał włącza i wyłącza) jest naciskany tylko przy znanym, przeciwnym stanie i nie częściej niż co 20 s.
+- „Pytaj przed włączeniem/wyłączeniem” wymaga „tak” właściciela w rozmowie albo kliknięcia w panelu. Przez Siri takiego urządzenia nie da się przełączyć. Bramy i palnika nie można dodać jako zwykłego włącznika.
+
+Wykonane kontrole: `pytest -q` **1563 PASS / 78 skip** (`tests/test_switches.py`, 36), vitest 214, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu.
+
+Ograniczenia: NOT_RUN z prawdziwym urządzeniem Setti/Tuya, Shelly, Home Assistant, komputerem, Gemini i Siri. Bez ściemniania, scen i harmonogramu. Lista dla głosu odświeża się przy następnej rozmowie.
+
 ## Niewydane — wznawianie przyjęcia i trwały dziennik, CL-104 (2026-12-29)
 
 - Niedokończone przyjęcie czeka 2 godziny na następną rozmowę tego samego właściciela. JARVIS raz pyta, czy je dokończyć, i nie miesza go z nowo dyktowanym autem. Podsumowanie trzeba potwierdzić od nowa.

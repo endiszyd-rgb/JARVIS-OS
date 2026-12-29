@@ -85,8 +85,12 @@ class BoundedStream(httpx.AsyncByteStream):
     async def aclose(self): await self.stream.aclose()
 
 
-def client(origin, *, headers=None, timeout=15):
-    return httpx.AsyncClient(transport=PinnedTransport(origin), headers=headers, timeout=timeout, follow_redirects=False, trust_env=False)
+# A device the owner entered by address in the settings: the workshop network and this computer, never the internet.
+LAN = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', 'fc00::/7', '::1/128'))
+
+
+def client(origin, *, headers=None, timeout=15, networks=None):
+    return httpx.AsyncClient(transport=PinnedTransport(origin, networks=networks), headers=headers, timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 async def json_request(origin,method,path,*,headers=None,params=None):

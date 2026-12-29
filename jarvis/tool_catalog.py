@@ -16,8 +16,10 @@ MAX_TEXT = 2000
 # 'free': values of ``akcja`` that change nothing or must never be held back (stopping the gate).
 # 'about': what several tools change together, e.g. adding and closing a task; without it a tool stands alone.
 # 'confirms': the value of ``akcja`` that carries out what the tool asked about; without it the same command is repeated.
+# 'approval': the handler takes the "tak" only from live_voice.approval, never from an argument, so it is safe without a
+# conversation: it then simply cannot be confirmed.
 # 'optional': shown to the model only when the application says it can work (here: AutoLogika Bridge is connected).
-_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'confirms', 'silentable', 'siri', 'about', 'optional'}
+_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'confirms', 'silentable', 'siri', 'about', 'optional', 'approval'}
 _TYPES = {'STRING', 'INTEGER', 'NUMBER', 'BOOLEAN'}
 
 CATALOG = (
@@ -91,6 +93,14 @@ CATALOG = (
          'temperatura': {'type': 'NUMBER', 'description': 'Zadana temperatura warsztatu w °C (5–28), dla akcji ustaw'},
          'czas_dojscia_min': {'type': 'INTEGER', 'description': 'Opcjonalnie: w ile minut dojść do temperatury'}},
          'required': ['akcja']}},
+    {'name': 'wlacznik', 'level': PHYSICAL, 'free': ('stan',), 'confirm': SPOKEN, 'approval': True, 'silentable': True, 'optional': True,
+     'description': 'Światła, gniazdka i komputery dodane przez właściciela: stan, włączenie, wyłączenie. Podaj nazwę tak, jak ją powiedział. '
+                    'Gdy wynik ma wymaga_potwierdzenia, zapytaj i po jego „tak” powtórz to samo polecenie. Mów tylko to, co jest w wyniku.',
+     'parameters': {'type': 'OBJECT', 'properties': {
+         'akcja': {'type': 'STRING', 'enum': ['stan', 'wlacz', 'wylacz']},
+         'nazwa': {'type': 'STRING', 'description': 'Np. „światło w biurze”. Pomiń przy stanie wszystkich urządzeń.'},
+         'wszystkie_swiatla': {'type': 'BOOLEAN', 'description': 'true tylko, gdy właściciel mówi o wszystkich światłach'}},
+         'required': ['akcja']}},
     {'name': 'naucz_sie', 'level': NOTE, 'about': 'zasady',
      'description': 'Zapisuje zasadę zachowania podaną przez właściciela („od teraz…”, „zawsze…”). Obowiązuje od razu i w kolejnych rozmowach.',
      'parameters': {'type': 'OBJECT', 'properties': {'zasada': {'type': 'STRING', 'description': 'Jedno zdanie w trybie polecenia dla JARVIS-a'}},
@@ -130,7 +140,8 @@ def _validate(catalog):
             raise ValueError('Only notes share a subject: ' + name)
         if tool['level'] == WORKSHOP and (not tool.get('confirms') or tool.get('silentable')):
             raise ValueError('Writing to AutoLogika needs the owner to be asked: ' + name)
-        if tool.get('confirm') and ('potwierdzone' not in properties and 'confirms' not in tool or tool.get('siri', True)):
+        if tool.get('confirm') and (bool(tool.get('approval')) == ('potwierdzone' in properties) and 'confirms' not in tool
+                                    or tool.get('siri', True) and (not tool.get('approval') or 'confirms' in tool)):
             raise ValueError('Spoken confirmation needs a live conversation: ' + name)
 
 

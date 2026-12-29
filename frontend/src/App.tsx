@@ -17,6 +17,7 @@ import { VoicePanel } from './features/voice/VoicePanel'
 import { LivePanel } from './features/live/LivePanel'
 import { CallHistory, TasksPanel } from './features/live/LiveMemory'
 import { GateTile } from './features/gate/GateTile'
+import { SwitchesTile } from './features/switches/SwitchesTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
 import { TelephonyPanel } from './features/telephony/TelephonyPanel'
@@ -182,6 +183,7 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
     </section>
     <div className="dashboard-grid">
       {(role === 'owner' || role === 'operator') && <GateTile credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
       <section className="panel" aria-labelledby="current-state-title"><h2 className="panel-heading" id="current-state-title"><Activity aria-hidden="true" />Stan systemu</h2><p className="panel-description">Gotowość Core i bieżące ustawienia. To nie jest potwierdzenie połączenia z usługami zewnętrznymi.</p><ul className="status-list">
         <StatusRow title="Core" description="Konfiguracja i lokalna baza danych" badge={ready ? 'Gotowy' : 'Wymaga uwagi'} tone={ready ? 'tone-good' : 'tone-warning'} />
         <StatusRow title="Tryb rozmów" description={status.settings.model === 'demo' ? 'Odpowiedzi demonstracyjne' : 'Wybrany dostawca '+(status.settings.model === 'openai' ? 'OpenAI (chmura)' : 'Ollama')+'; model wymaga sprawdzenia'} badge={status.settings.model === 'demo' ? 'DEMO' : status.settings.model === 'openai' ? 'OpenAI' : 'Ollama'} tone="tone-warning" />
@@ -373,7 +375,7 @@ export default function App() {
           view === 'devices' ? <DevicesPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'voice' ? <>{isOwner && <><LivePanel credential={session.credential} onEnded={() => setMemoryRefresh(value => value + 1)} /><div className="live-memory-grid"><TasksPanel credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} /><CallHistory credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} onTasksChanged={() => setMemoryRefresh(value => value + 1)} /></div></>}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
-          view === 'kiosk' ? <KioskPanel credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
+          view === 'kiosk' ? <KioskPanel owner={isOwner} credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
           view === 'heating' ? <HeatingPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'cameras' ? <CamerasPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'account' ? <AccountPanel credential={session.credential} onUnauthorized={privateUnauthorized} accountSession={session.identity.kind === 'session'} /> :

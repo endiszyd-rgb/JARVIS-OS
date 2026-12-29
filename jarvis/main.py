@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -1321,7 +1321,7 @@ def create_app(db_path=None, api_key=None):
             return ok,result
         try:
             answer=await text_agent.ask(api_key=config.api_key,model=config.summary_model,system=system,history=thread['turns'],text=text,
-                                        tools_schema=tool_catalog.declarations(siri=True),run_tool=run_tool,transport=app.state.text_agent_transport)
+                                        tools_schema=tool_catalog.declarations(siri=True,optional=tuple(tools)),run_tool=run_tool,transport=app.state.text_agent_transport)
         except HTTPException as exc:
             await run_in_threadpool(lambda: log_audit('voice.phone_failed',{'status':exc.status_code,'detail':str(exc.detail)[:80]}))
             return {'speech':'Nie mogę teraz odpowiedzieć: '+str(exc.detail)+'.','kind':'error','sources':[],'error':str(exc.detail)}
@@ -1840,7 +1840,36 @@ def create_app(db_path=None, api_key=None):
                 result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
                 result['_pytanie']=intake.question
             return result
+        async def wlacznik(args):
+            config=switch_config()
+            action=args['akcja']; on=action=='wlacz'
+            devices=[d for d in config.devices if d.enabled]
+            if args.get('wszystkie_swiatla'): chosen=[d for d in devices if d.kind=='light']
+            elif args.get('nazwa'): chosen=switches.find(config,args['nazwa'])
+            else: chosen=devices if action=='stan' else []
+            if not chosen: return {'blad':'Nie ma takiego urządzenia','dostepne':[d.name for d in devices]}
+            if action=='stan':
+                async def read(device):
+                    try: value=await switch_controller.state(device)
+                    except HTTPException as exc: return str(exc.detail).split(': ',1)[-1]
+                    return {True:'włączone',False:'wyłączone',None:'urządzenie nie podaje stanu'}[value]
+                return {'stan':dict(zip([d.name for d in chosen],await asyncio.gather(*(read(d) for d in chosen))))}
+            if len(chosen)>1 and not args.get('wszystkie_swiatla'):
+                return {'blad':'Pasuje kilka urządzeń, zapytaj które','pasuja':[d.name for d in chosen]}
+            about=action+':'+','.join(sorted(d.id for d in chosen))
+            approved=live_voice.approval.get()
+            asking=[d.name for d in chosen if d.asks(on)]
+            if asking and not (approved and approved[1]==about):
+                if key.startswith('phone:'): return {'blad':'To urządzenie wymaga potwierdzenia, a przez Siri nie da się go dać. Powiedz to w rozmowie albo użyj panelu.'}
+                return {'wymaga_potwierdzenia':('Włączyć: ' if on else 'Wyłączyć: ')+', '.join(d.name for d in chosen)+'?','_pytanie':about}
+            async def switch(device):
+                try: return switches.spoken(device,on,await run_switch(device,on,'voice')),True
+                except HTTPException as exc: return str(exc.detail),False
+            results=await asyncio.gather(*(switch(d) for d in chosen))
+            if not any(ok for _,ok in results): return {'blad':' '.join(text for text,_ in results)}
+            return {'wykonano':[text for text,_ in results]}
         if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
+        if any(d.enabled for d in switch_config().devices): handlers['wlacznik']=wlacznik
         if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
         return handlers
 
@@ -2003,10 +2032,12 @@ def create_app(db_path=None, api_key=None):
                 pointer=await run_in_threadpool(start_order_pointer)
                 memory=await run_in_threadpool(live_memory_context,config,pointer)
                 intake=app.state.intake_factory(session_id) if app.state.intake_factory else None
-                if intake is not None: intake.attach(app.state.intake_parking,principal.id); provider.optional_tools=('przyjecie_auta',)
+                if intake is not None: intake.attach(app.state.intake_parking,principal.id)
+                tools=live_tools('live:'+session_id,pointer,intake)
+                provider.optional_tools=tuple(name for name in tools if tool_catalog.BY_NAME[name].get('optional'))
                 await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
                 max_seconds=config.max_minutes*60
-                session=live_voice.Session(provider,live_tools('live:'+session_id,pointer,intake),send_client,10**9 if continuous else max_seconds,
+                session=live_voice.Session(provider,tools,send_client,10**9 if continuous else max_seconds,
                                            audit=lambda e,d: log_event(e,d),silent=silent)
                 await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'mode':mode,
                                            'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
@@ -2155,6 +2186,63 @@ def create_app(db_path=None, api_key=None):
             audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'source':source})
         burner_monitor.wake.set()   # read the new state right away
         return sent,message
+
+    # ---- Lights, sockets and computers added by the owner (CL-304) ----
+    class SwitchesUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    class SwitchSet(Strict):
+        on:bool=Field(strict=True)
+        confirmed:bool=Field(default=False,strict=True)
+
+    switch_controller=switches.Controller()
+    app.state.switches=switch_controller
+
+    def switch_config():
+        with db() as c: return switches.load(c)[0]
+
+    async def run_switch(device,on,source):
+        with db() as c: switches.check(switches.Config(devices=[device]),gate.load(c)[0],burner.load(c)[0])
+        try: result=await switch_controller.set(device,on)
+        except HTTPException as exc:
+            with db() as c: audit(c,'switch.failed',{'id':device.id,'on':on,'source':source,'status':exc.status_code})
+            raise
+        with db() as c: audit(c,'switch.set',{'id':device.id,'on':on,'source':source,'sent':result['wyslano'],'state':result['stan']})
+        return result
+
+    def switch_by_id(ident):
+        device=next((d for d in switch_config().devices if d.id==ident and d.enabled),None)
+        if device is None: raise HTTPException(404,'Nie ma takiego urządzenia')
+        return device
+
+    @api.get('/devices/switches',dependencies=[Depends(auth)])
+    def switches_list():
+        return {'devices':[{'id':d.id,'name':d.name,'kind':d.kind,'ask_on':d.ask_on,'ask_off':d.ask_off} for d in switch_config().devices if d.enabled]}
+
+    @api.get('/devices/switches/{ident}',dependencies=[Depends(auth)])
+    async def switch_state(ident:str):
+        return {'on':await switch_controller.state(switch_by_id(ident))}
+
+    @api.post('/devices/switches/{ident}',dependencies=[Depends(auth)])
+    async def switch_set(ident:str,body:SwitchSet):
+        device=switch_by_id(ident)
+        if device.asks(body.on) and not body.confirmed: raise HTTPException(409,'confirmation_required')
+        result=await run_switch(device,body.on,'panel')
+        return {'on':result['stan'],'sent':result['wyslano'],'message':switches.spoken(device,body.on,result)}
+
+    @api.get('/config/switches',dependencies=[Depends(auth)])
+    def switches_config_read():
+        with db() as c: config,revision=switches.load(c)
+        return {'config':config.masked(),'revision':revision}
+
+    @api.put('/config/switches',dependencies=[Depends(auth)])
+    def switches_config_write(body:SwitchesUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            config,revision=switches.save(c,body.config,body.revision,gate.load(c)[0],burner.load(c)[0])
+            audit(c,'switches.config_changed',{'revision':revision,'count':len(config.devices)})
+        return {'config':config.masked(),'revision':revision}
 
     @api.get('/config/burner',dependencies=[Depends(auth)])
     def burner_config_read():
@@ -2319,6 +2407,7 @@ def create_app(db_path=None, api_key=None):
         try:
             facts=await live_facts()
             memory=await run_in_threadpool(live_memory_context,live,pointer)
+            provider.optional_tools=tuple(name for name in tools if tool_catalog.BY_NAME[name].get('optional'))
             await provider.connect(live,live_voice.system_instruction(live,facts,memory=memory,rules=rules,silent=silent)+'\n\n'+phone.CALL_STYLE)
             session=live_voice.Session(provider,tools,send_client,live.max_minutes*60,audit=lambda e,d: log_event(e,d),silent=silent)
             await provider.send_text('(Właściciel dzwoni do Ciebie przez telefon. Przywitaj się jednym krótkim zdaniem.)')

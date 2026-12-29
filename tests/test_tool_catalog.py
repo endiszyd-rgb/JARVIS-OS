@@ -13,10 +13,11 @@ def names(tools):
 
 
 def test_lists_come_from_the_catalog():
-    assert names(live_voice.TOOLS) == [n for n in BY_NAME if n != "przyjecie_auta"]
-    assert names(declarations(optional=("przyjecie_auta",))) == list(BY_NAME)
-    assert set(BY_NAME) - set(names(declarations(siri=True))) == {'brama', 'tryb_cichy', 'koniec_rozmowy', 'przyjecie_auta'}
-    assert set(live_voice.SILENTABLE) == {'brama', 'ogrzewanie', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj'}
+    assert names(live_voice.TOOLS) == [n for n in BY_NAME if n not in ("przyjecie_auta", "wlacznik")]
+    assert names(declarations(optional=("przyjecie_auta", "wlacznik"))) == list(BY_NAME)
+    assert set(BY_NAME) - set(names(declarations(siri=True))) == {'brama', 'tryb_cichy', 'koniec_rozmowy', 'przyjecie_auta', 'wlacznik'}
+    assert 'wlacznik' in names(declarations(siri=True, optional=('wlacznik', 'przyjecie_auta'))) and 'przyjecie_auta' not in names(declarations(siri=True, optional=('przyjecie_auta',)))
+    assert set(live_voice.SILENTABLE) == {'brama', 'ogrzewanie', 'wlacznik', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj'}
     assert BY_NAME['tryb_cichy']['parameters']['properties']['czynnosc']['enum'] == list(live_voice.SILENTABLE)
     assert all(d['behavior'] == 'BLOCKING' for d in live_voice.TOOLS[0]['functionDeclarations'])
 
@@ -28,7 +29,7 @@ def test_the_model_never_sees_our_own_fields():
 
 def test_what_counts_as_a_change():
     assert {t['name'] for t in CATALOG if changes(t['name'], {})} == {
-        'brama', 'ogrzewanie', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj', 'naucz_sie', 'zapomnij_zasade', 'przyjecie_auta'}
+        'brama', 'ogrzewanie', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj', 'naucz_sie', 'zapomnij_zasade', 'przyjecie_auta', 'wlacznik'}
     for name, args, expected in [('brama', {'akcja': 'stan'}, False), ('brama', {'akcja': 'stop'}, False), ('brama', {'akcja': 'uruchom'}, True),
                                  ('brama', {'akcja': ['stop']}, True), ('ogrzewanie', {'akcja': 'stan'}, False), ('ogrzewanie', {'akcja': 'wylacz'}, True),
                                  ('nieznane', {}, False), ('brama', None, True)]:
@@ -80,7 +81,7 @@ def test_bad_arguments_never_reach_the_handler(name, args):
 
 @pytest.mark.parametrize('name,change', [
     ('czas', {'silentable': True}), ('czas', {'level': 'INNE'}), ('czas', {'ryzyko': 1}), ('zapamietaj', {'confirm': 'SPOKEN'}), ('brama', {'siri': True}), ('brama', {'about': 'zadania'}),
-    ('brama', {'free': ('otworz_wszystko',)}), ('brama', {'confirm': 'CLICK'}), ('przyjecie_auta', {'confirms': 'dane'}), ('przyjecie_auta', {'confirm': None, 'confirms': None}), ('przyjecie_auta', {'silentable': True}), ('przyjecie_auta', {'siri': True}), ('znajdz_zlecenie', {'parameters': {'type': 'OBJECT', 'properties': {}, 'required': ['fraza']}})])
+    ('brama', {'free': ('otworz_wszystko',)}), ('brama', {'confirm': 'CLICK'}), ('przyjecie_auta', {'confirms': 'dane'}), ('przyjecie_auta', {'confirm': None, 'confirms': None}), ('przyjecie_auta', {'silentable': True}), ('przyjecie_auta', {'siri': True}), ('wlacznik', {'approval': False}), ('brama', {'approval': True}), ('znajdz_zlecenie', {'parameters': {'type': 'OBJECT', 'properties': {}, 'required': ['fraza']}})])
 def test_a_mistake_in_the_catalog_is_caught_at_start(name, change):
     catalog = [{**tool, **change} if tool['name'] == name else tool for tool in copy.deepcopy(CATALOG)]
     with pytest.raises(ValueError):
@@ -91,4 +92,4 @@ def test_what_changes_the_same_thing():
     assert tool_catalog.same_thing('dodaj_zadanie', 'zakoncz_zadanie') and tool_catalog.same_thing('naucz_sie', 'zapomnij_zasade')
     assert tool_catalog.same_thing('brama', 'brama') and not tool_catalog.same_thing('brama', 'ogrzewanie')
     assert not tool_catalog.same_thing('zapamietaj', 'dodaj_zadanie') and not tool_catalog.same_thing('nieznane', 'nieznane')
-    assert [t['name'] for t in CATALOG if tool_catalog.is_device(t['name'])] == ['brama', 'ogrzewanie']
+    assert [t['name'] for t in CATALOG if tool_catalog.is_device(t['name'])] == ['brama', 'ogrzewanie', 'wlacznik']

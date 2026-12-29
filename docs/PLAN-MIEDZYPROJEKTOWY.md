@@ -26,6 +26,7 @@ CL-201–207 zależą od odpowiednich GPT-201–206, CL-401–406 od GPT-3xx i G
 | ID | Zakres plików | Zależy od | Kryterium odbioru | Stan |
 |---|---|---|---|---|
 | CL-301 | `jarvis/gate.py`, `jarvis/live_voice.py` | — | Model nie potwierdza za właściciela; osobny „stop” bez opóźnień; próba z prawdziwą bramą | W TOKU: kod do recenzji (gałąź `feature/cl-301-potwierdzenie-bramy`), brama NOT_RUN |
+| CL-304 | `jarvis/switches.py`, `frontend/src/features/switches/` | — | Włączanie po nazwie z panelu i głosem; stan tylko z odczytu; pytanie tam, gdzie ustawił właściciel; brama i palnik poza listą | W TOKU: kod do recenzji (gałąź `feature/cl-304-urzadzenia`), urządzenia NOT_RUN |
 
 Decyzje Andreasa z 2026-12-28:
 

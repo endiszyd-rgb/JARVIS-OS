@@ -265,6 +265,7 @@ class Simulator:
 
 class Http:
     live = True
+    networks = None  # None: JARVIS_NETWORK_ALLOWLIST
 
     def __init__(self, config: GateConfig):
         self.config = config
@@ -281,7 +282,7 @@ class Http:
         origin, path, params = self._url(action)
         auth = (self.driver.username, self.driver.password) if self.driver.username else None
         async with asyncio.timeout(15):
-            async with network.client(origin, timeout=10) as client:
+            async with network.client(origin, timeout=10, networks=self.networks) as client:
                 response = await client.request(method, origin + path, params=params, auth=auth,
                                                 content=self.driver.body.encode() if method == 'POST' and self.driver.body else None)
         text = response.text[:4000]
@@ -375,6 +376,7 @@ class TuyaCloud:
 
 class HomeAssistant:
     live = True
+    networks = None
 
     def __init__(self, config: GateConfig):
         import os
@@ -388,7 +390,7 @@ class HomeAssistant:
 
     async def _call(self, method, path, body=None):
         async with asyncio.timeout(15):
-            async with network.client(self.url, headers={'Authorization': 'Bearer ' + self.token}, timeout=10) as client:
+            async with network.client(self.url, headers={'Authorization': 'Bearer ' + self.token}, timeout=10, networks=self.networks) as client:
                 response = await client.request(method, self.url + path, json=body)
         if response.status_code >= 400:
             raise HTTPException(502, 'Home Assistant answered HTTP ' + str(response.status_code))
