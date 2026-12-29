@@ -5,17 +5,19 @@ be done silently and whether Siri may use it are written once, here. ``live_voic
 from it, and ``checked_args`` refuses a call that does not fit before any handler runs.
 
 Levels: READ looks something up; CONVERSATION changes only this conversation or how JARVIS speaks; NOTE writes to the owner's own
-notes, tasks and rules in JARVIS; PHYSICAL moves something in the workshop. Writing to AutoLogika has no level yet:
-it needs a signed owner's proof (CL-106), so adding it must be a deliberate change here.
+notes, tasks and rules in JARVIS; PHYSICAL moves something in the workshop; WORKSHOP writes to AutoLogika and always needs
+the owner's spoken "tak", from which JARVIS signs a proof the model never sees (CL-106).
 """
 import math
 
-READ, CONVERSATION, NOTE, PHYSICAL = 'READ', 'CONVERSATION', 'NOTE', 'PHYSICAL'
+READ, CONVERSATION, NOTE, PHYSICAL, WORKSHOP = 'READ', 'CONVERSATION', 'NOTE', 'PHYSICAL', 'WORKSHOP'
 SPOKEN = 'SPOKEN'  # a clear "tak" transcribed after the question, checked by live_voice.Session, never by the model's flag
 MAX_TEXT = 2000
 # 'free': values of ``akcja`` that change nothing or must never be held back (stopping the gate).
 # 'about': what several tools change together, e.g. adding and closing a task; without it a tool stands alone.
-_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'silentable', 'siri', 'about'}
+# 'confirms': the value of ``akcja`` that carries out what the tool asked about; without it the same command is repeated.
+# 'optional': shown to the model only when the application says it can work (here: AutoLogika Bridge is connected).
+_FIELDS = {'name', 'description', 'parameters', 'level', 'free', 'confirm', 'confirms', 'silentable', 'siri', 'about', 'optional'}
 _TYPES = {'STRING', 'INTEGER', 'NUMBER', 'BOOLEAN'}
 
 CATALOG = (
@@ -51,6 +53,22 @@ CATALOG = (
      'description': 'Zlecenie, o którym właśnie rozmawiacie („to auto”, „to zlecenie”): sprawdzenie, ustawienie („pracuję teraz przy…”) albo wyczyszczenie („skończyłem z tym autem”). Nie zmienia niczego w AutoLogice.',
      'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['pokaz', 'ustaw', 'wyczysc']},
                                                      'id': {'type': 'INTEGER', 'description': 'Numer zlecenia, tylko dla akcji ustaw'}}, 'required': ['akcja']}},
+    {'name': 'przyjecie_auta', 'level': WORKSHOP, 'free': ('dane', 'odwolaj'), 'confirm': SPOKEN, 'confirms': 'zapisz', 'siri': False, 'optional': True,
+     'description': 'Przyjęcie auta do warsztatu w AutoLogice: nowe zlecenie z terminem diagnostyki. Akcja "dane": przekaż od razu wszystko, co właściciel właśnie podał '
+                    'albo poprawił, i zadaj mu pytanie z wyniku. Gdy wynik ma wymaga_potwierdzenia, przeczytaj całe to pytanie słowo w słowo i czekaj na odpowiedź. '
+                    'Akcja "zapisz": dopiero po jego „tak”. Mów „zapisane” tylko, gdy zapisano_w_autologice=true. Niczego nie dopowiadaj ani nie zgaduj.',
+     'parameters': {'type': 'OBJECT', 'properties': {
+         'akcja': {'type': 'STRING', 'enum': ['dane', 'zapisz', 'odwolaj']},
+         'klient': {'type': 'STRING', 'description': 'Imię i nazwisko albo firma, w mianowniku'},
+         'telefon': {'type': 'STRING'}, 'marka': {'type': 'STRING'}, 'model': {'type': 'STRING'},
+         'rejestracja': {'type': 'STRING'}, 'vin': {'type': 'STRING'}, 'przebieg': {'type': 'INTEGER', 'description': 'W kilometrach'},
+         'usterka': {'type': 'STRING', 'description': 'Co dolega autu, słowami właściciela'},
+         'termin_diagnostyki': {'type': 'STRING', 'description': 'RRRR-MM-DD GG:MM, czas polski'},
+         'stanowisko': {'type': 'STRING', 'description': 'Tylko gdy właściciel je wskazał'},
+         'wybor': {'type': 'STRING', 'description': 'Numer pozycji z do_wyboru, którą wskazał właściciel'},
+         'usun': {'type': 'STRING', 'enum': ['klient', 'telefon', 'marka', 'model', 'rejestracja', 'vin', 'przebieg', 'usterka', 'termin_diagnostyki', 'stanowisko'],
+                  'description': 'Pole, które właściciel kazał usunąć'}},
+         'required': ['akcja']}},
     {'name': 'dodaj_zadanie', 'level': NOTE, 'about': 'zadania', 'silentable': True,
      'description': 'Dodaje zadanie albo przypomnienie do listy zadań właściciela.',
      'parameters': {'type': 'OBJECT', 'properties': {'tresc': {'type': 'STRING'},
@@ -98,41 +116,55 @@ def _validate(catalog):
         name, parameters = tool['name'], tool.get('parameters', {'type': 'OBJECT', 'properties': {}})
         properties = parameters['properties']
         actions = properties.get('akcja', {}).get('enum', [])
-        if (set(tool) - _FIELDS or tool.get('level') not in (READ, CONVERSATION, NOTE, PHYSICAL) or not tool['description']
+        if (set(tool) - _FIELDS or tool.get('level') not in (READ, CONVERSATION, NOTE, PHYSICAL, WORKSHOP) or not tool['description']
                 or set(parameters) - {'type', 'properties', 'required'} or set(parameters.get('required', [])) - set(properties)
                 or any(set(p) - {'type', 'enum', 'description'} or p.get('type') not in _TYPES for p in properties.values())
-                or set(tool.get('free', ())) - set(actions) or tool.get('confirm') not in (None, SPOKEN)):
+                or set(tool.get('free', ())) - set(actions) or tool.get('confirm') not in (None, SPOKEN)
+                or 'confirms' in tool and (tool['confirms'] not in actions or tool['confirms'] in tool.get('free', ()) or not tool.get('confirm'))):
             raise ValueError('Invalid tool description: ' + name)
         if tool['level'] in (READ, CONVERSATION) and (tool.get('silentable') or tool.get('confirm')):
             raise ValueError('Only a change can be silent or confirmed: ' + name)
         if tool.get('about') and tool['level'] != NOTE:
             raise ValueError('Only notes share a subject: ' + name)
-        if tool.get('confirm') and ('potwierdzone' not in properties or tool.get('siri', True)):
+        if tool['level'] == WORKSHOP and (not tool.get('confirms') or tool.get('silentable')):
+            raise ValueError('Writing to AutoLogika needs the owner to be asked: ' + name)
+        if tool.get('confirm') and ('potwierdzone' not in properties and 'confirms' not in tool or tool.get('siri', True)):
             raise ValueError('Spoken confirmation needs a live conversation: ' + name)
 
 
 _validate(CATALOG)
 
 
-def declarations(siri=False):
+def declarations(siri=False, optional=()):
     """What the model is shown. Results are needed before JARVIS speaks (no "already opened" before the gate
     answered), so live calls are synchronous; ``behavior`` exists only in the Live API."""
     return [{'functionDeclarations': [
         {**{k: tool[k] for k in ('name', 'description', 'parameters') if k in tool}, **({} if siri else {'behavior': 'BLOCKING'})}
-        for tool in CATALOG if not siri or tool.get('siri', True)]}]
+        for tool in CATALOG if (not siri or tool.get('siri', True)) and (not tool.get('optional') or tool['name'] in optional)]}]
 
 
 def changes(name, args):
     """True when the call writes or moves something, so it must not be repeated after an interruption."""
     tool = BY_NAME.get(name)
     action = args.get('akcja') if isinstance(args, dict) else None
-    return tool is not None and tool['level'] in (NOTE, PHYSICAL) and not (isinstance(action, str) and action in tool.get('free', ()))
+    return tool is not None and tool['level'] in (NOTE, PHYSICAL, WORKSHOP) and not (isinstance(action, str) and action in tool.get('free', ()))
 
 
 def same_thing(one, other):
     """Two changing tools whose effects can undo each other."""
     one, other = BY_NAME.get(one), BY_NAME.get(other)
     return bool(one and other) and one.get('about', one['name']) == other.get('about', other['name'])
+
+
+def complete(handlers):
+    """Every tool has its handler; only an optional one may be missing."""
+    return set(handlers) <= set(BY_NAME) and all(tool.get('optional') or name in handlers for name, tool in BY_NAME.items())
+
+
+def confirmed_by(name, args):
+    """The action a "tak" would carry out, or None when this tool never asks."""
+    tool = BY_NAME.get(name, {})
+    return tool.get('confirms') or args.get('akcja') if tool.get('confirm') == SPOKEN else None
 
 
 def is_device(name):

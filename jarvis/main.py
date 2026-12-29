@@ -29,7 +29,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft
 from .body_limit import BodyLimit
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
@@ -1531,7 +1531,8 @@ def create_app(db_path=None, api_key=None):
         pointer.numbers_from=source
         return pointer
 
-    def live_tools(key,pointer):
+    app.state.intake_factory=None   # (session id) -> intake_flow.Intake for one conversation; set once AutoLogika Bridge is paired
+    def live_tools(key,pointer,intake=None):
         def changed(turn):
             pointer.forget(turn)   # a newer choice, already made on the new connection, stays
             return HTTPException(409,'połączenie zmieniło się w trakcie, wyszukaj auto ponownie')
@@ -1818,7 +1819,22 @@ def create_app(db_path=None, api_key=None):
                 'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,'aktualne_zlecenie':aktualne_zlecenie,
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
                 'ogrzewanie':ogrzewanie}
-        if set(handlers)!=set(tool_catalog.BY_NAME): raise RuntimeError('Tool catalog and handlers differ')
+        async def przyjecie_auta(args):
+            action=args['akcja']
+            if action=='odwolaj': result=await intake.cancel()
+            elif action=='zapisz':
+                approved=live_voice.approval.get()   # (turn, the exact question answered), given only by Session
+                result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
+            else:
+                changes={k:v for k,v in args.items() if k in intake_draft.CHECKS}
+                if args.get('usun') in intake_draft.CHECKS: changes[args['usun']]=None
+                result=await intake.update(changes,choice=args.get('wybor'),bay='' if args.get('usun')=='stanowisko' else args.get('stanowisko'))
+            if result.get('wymaga_potwierdzenia'):
+                result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
+                result['_pytanie']=intake.question
+            return result
+        if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
+        if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
         return handlers
 
     def live_memory_context(config,pointer):
@@ -1979,9 +1995,11 @@ def create_app(db_path=None, api_key=None):
                 facts=await live_facts() if greet else {}
                 pointer=await run_in_threadpool(start_order_pointer)
                 memory=await run_in_threadpool(live_memory_context,config,pointer)
+                intake=app.state.intake_factory(session_id) if app.state.intake_factory else None
+                if intake is not None: provider.optional_tools=('przyjecie_auta',)
                 await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
                 max_seconds=config.max_minutes*60
-                session=live_voice.Session(provider,live_tools('live:'+session_id,pointer),send_client,10**9 if continuous else max_seconds,
+                session=live_voice.Session(provider,live_tools('live:'+session_id,pointer,intake),send_client,10**9 if continuous else max_seconds,
                                            audit=lambda e,d: log_event(e,d),silent=silent)
                 await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'mode':mode,
                                            'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})

@@ -86,6 +86,7 @@ class Intake:
         self.options, self.counter = {}, 0
         self.preview = None
         self.mine = None                      # sent by this conversation, result not known here yet
+        self.last = None                      # the last saved intake, to answer a repeated "zapisz"
         self.earlier = []                     # saved intakes the owner has not been told about yet
 
     # ------------------------------------------------------------------ what the model may call
@@ -124,11 +125,20 @@ class Intake:
                 return self._reply('dane', 'Popraw odrzucone dane.', **refused)
             return await self._next()
 
+    async def repeat(self):
+        """"Zapisz" without a "tak" to the open question: ask it (again). After a save whose answer got lost in an
+        interruption, tell the result instead of starting anew."""
+        async with self.lock:
+            if self.last is not None and not self.draft.fields and self.mine is None:
+                return self._with_earlier({**self.last, 'uwaga': 'To przyjęcie jest już zapisane. Nie zapisano go drugi raz.'})
+        return await self.update()
+
     async def cancel(self):
         async with self.lock:
             blocked = await self._unsettled()
             if not blocked:
                 self._reset()
+                self.last = None
         return self._with_earlier(blocked or {'etap': 'odwolane', 'zapisano_w_autologice': False})
 
     # ------------------------------------------------------------------ what only the conversation code may call
@@ -397,10 +407,14 @@ class Intake:
 
     def _saved(self, receipt):
         self.journal.remove(receipt.operation_id)
-        if self.mine is not None and self.mine.operation_id == receipt.operation_id:
+        own = self.mine is not None and self.mine.operation_id == receipt.operation_id
+        if own:
             self._reset()  # an intake left by an earlier conversation must not wipe what is being dictated now
         start = datetime.fromisoformat(receipt.appointment.start_at).astimezone(WARSAW)
-        return {'etap': 'zapisano', 'zapisano_w_autologice': True, 'numer_zlecenia': receipt.order.order_number, 'klient': receipt.customer.name,
-                'auto': _car(bridge.VehicleCandidate(ref=receipt.vehicle.ref, version=1, make=receipt.vehicle.make, model=receipt.vehicle.model,
-                                                     plate=receipt.vehicle.plate, customer_ref=receipt.customer.ref)),
-                'usterka': receipt.order.complaint, 'termin_diagnostyki': f'{start:%Y-%m-%d %H:%M}'}
+        result = {'etap': 'zapisano', 'zapisano_w_autologice': True, 'numer_zlecenia': receipt.order.order_number, 'klient': receipt.customer.name,
+                  'auto': _car(bridge.VehicleCandidate(ref=receipt.vehicle.ref, version=1, make=receipt.vehicle.make, model=receipt.vehicle.model,
+                                                       plate=receipt.vehicle.plate, customer_ref=receipt.customer.ref)),
+                  'usterka': receipt.order.complaint, 'termin_diagnostyki': f'{start:%Y-%m-%d %H:%M}'}
+        if own:
+            self.last = result
+        return result

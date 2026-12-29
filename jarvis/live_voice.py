@@ -11,6 +11,7 @@ implements ``LiveProvider`` (connect/send_audio/send_text/send_tool_response/eve
 """
 import asyncio
 import base64
+from contextvars import ContextVar
 import json
 import logging
 import re
@@ -175,6 +176,7 @@ class LiveProvider:
     ('audio', bytes pcm16@24k) ('user_text', str) ('jarvis_text', str) ('interrupted',) ('turn_complete',)
     ('tool_call', id, name, args) ('error', str)."""
     name = 'base'
+    optional_tools = ()  # names of optional tools that work now, set before connect()
 
     async def connect(self, config: LiveConfig, system: str):
         raise NotImplementedError
@@ -230,7 +232,7 @@ class GeminiLive(LiveProvider):
             'generationConfig': {'responseModalities': ['AUDIO'],
                                  'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': config.voice}}}},
             'systemInstruction': {'parts': [{'text': system}]},
-            'tools': TOOLS,
+            'tools': tool_catalog.declarations(optional=self.optional_tools),
             'inputAudioTranscription': {},
             'outputAudioTranscription': {},
             # audio-only sessions end after 15 min without compression; the sliding window keeps them going
@@ -357,11 +359,16 @@ INTERRUPTED_GRACE_SECONDS = 2
 TRANSCRIPT_WAIT_SECONDS = 1.5
 
 
+# (turn, question) of the owner's "tak" that this very call may use, set only by Session. Tools that write to AutoLogika
+# read it instead of any argument, so a call that did not come through a checked conversation has no approval.
+approval = ContextVar('approval', default=None)
+
+
 def action_signature(name, args):
     """Identity of a command that changes something, or None for reads and for stopping the gate (never held back)."""
     args = args if isinstance(args, dict) else {}
-    if not tool_catalog.changes(name, args):
-        return None
+    if not tool_catalog.changes(name, args) or tool_catalog.BY_NAME[name]['level'] == tool_catalog.WORKSHOP:
+        return None  # AutoLogika itself carries out one operation once, and the intake remembers its result
     # the confirmation flag does not make it a different command
     return name + ':' + json.dumps({k: v for k, v in args.items() if k != 'potwierdzone'}, sort_keys=True, ensure_ascii=False, default=str)
 
@@ -384,7 +391,7 @@ class Session:
         self.tool_count = 0
         self.tool_log = []
         self.turns = 0             # JARVIS finished speaking or was cut in: the owner had a chance to answer
-        self.gate_prompt = None    # the open question about the gate: {'id', 'action', 'asked' (turn)}
+        self.question = None       # the one open "tak?" question: {'id', 'name', 'action', 'about', 'asked' (turn)}
         self.heard = []            # (turn, text) the owner said since that question
         self.actions = {}  # call id → command in progress or just finished, see hold_repeat()
         self.started_at = time.time()
@@ -428,27 +435,27 @@ class Session:
         ("tak, otwórz bramę"), so it is not an answer; cutting in counts as a new turn."""
         turns = {}
         for turn, text in self.heard:
-            if self.gate_prompt is not None and turn <= self.gate_prompt['asked']:
+            if self.question is not None and turn <= self.question['asked']:
                 continue
             turns[turn] = turns.get(turn, '') + text
         answers = [said for text in turns.values() if (said := intents.answer(text)) is not None]
         return answers[-1] if answers else None
 
-    async def confirmed_args(self, args, prompt):
-        """``potwierdzone`` is set by the model, so it is not evidence. It reaches the gate only when a question about
-        the same action is open, that question has been spoken, and a clear "tak" from the owner was transcribed after
-        it. Silence, workshop noise and unclear speech mean no: the gate asks again instead of moving."""
-        if args.get('potwierdzone') is not True:
-            return {k: v for k, v in args.items() if k != 'potwierdzone'}
+    async def confirmed_args(self, name, args, prompt):
+        """What the model says about a confirmation is not evidence. A tool gets one only when its question about the same
+        action is open, that question has been spoken, and a clear "tak" from the owner was transcribed after it.
+        Silence, workshop noise and unclear speech mean no: the tool asks again instead of acting."""
         refused = {k: v for k, v in args.items() if k != 'potwierdzone'}
-        if prompt is None or prompt['turn'] == prompt['asked'] or prompt['action'] != args.get('akcja'):
+        claimed = args.get('potwierdzone') is True or 'confirms' in tool_catalog.BY_NAME[name]
+        if not claimed or prompt is None or prompt['name'] != name or prompt['turn'] == prompt['asked'] or prompt['action'] != args.get('akcja'):
             return refused
         deadline = time.monotonic() + TRANSCRIPT_WAIT_SECONDS  # the transcript may arrive just after the model's call
         while self.owner_answer() is None and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
-        if self.gate_prompt is None or self.gate_prompt['id'] != prompt['id'] or self.owner_answer() is not True:
+        if self.question is None or self.question['id'] != prompt['id'] or self.owner_answer() is not True:
             return refused
-        self.gate_prompt = None  # one answer, one movement
+        self.question = None  # one answer, one action
+        approval.set((f'turn_{self.turns}', prompt['about']))
         return args
 
     def register(self, call_id, name, args):
@@ -496,8 +503,8 @@ class Session:
         action = self.actions.get(call_id)
         args = args if isinstance(args, dict) else {}
         try:
-            if name == 'brama':
-                args = await self.confirmed_args(args, prompt)
+            if tool_catalog.confirmed_by(name, args):
+                args = await self.confirmed_args(name, args, prompt)
             repeated = await asyncio.wait_for(self.hold_repeat(call_id, action['signature']), TOOL_TIMEOUT) if action and action['signature'] else None
             if repeated is not None:
                 result, ok = repeated, True
@@ -524,10 +531,14 @@ class Session:
         if silent:
             self.muted = True
             result = {**result, 'cicho': 'Właściciel chce tej czynności po cichu — nie odpowiadaj głosem.', 'scheduling': 'SILENT'}
-        if name == 'brama' and ok:
+        about = result.pop('_pytanie', None) if isinstance(result, dict) else None  # ours, never shown to the model
+        if ok and 'wymaga_potwierdzenia' in result and len(json.dumps(result, ensure_ascii=False)) > TOOL_RESULT_CHARS:
+            ok, result = False, {'blad': 'Podsumowanie jest za długie, żeby je przeczytać w całości. Skróć opis.'}
+        if ok and (action_asked := tool_catalog.confirmed_by(name, args)):
             asked = 'wymaga_potwierdzenia' in result
-            self.gate_prompt = {'id': call_id, 'action': args.get('akcja'), 'asked': self.turns} if asked else None
-            self.heard = []
+            if asked or self.question is not None and self.question['name'] == name:
+                self.question = {'id': call_id, 'name': name, 'action': action_asked, 'about': about, 'asked': self.turns} if asked else None
+                self.heard = []
         if name == 'koniec_rozmowy' and ok:
             self.end_requested = True
         if name == 'tryb_cichy' and ok and isinstance(result.get('czynnosci_ciche'), list):
@@ -584,7 +595,7 @@ class Session:
             elif kind == 'tool_call':
                 call_id, name, args = event[1:]
                 # the question is taken now, in message order, not when the task happens to start
-                prompt = dict(self.gate_prompt, turn=self.turns) if name == 'brama' and self.gate_prompt else None
+                prompt = dict(self.question, turn=self.turns) if self.question else None
                 self.register(call_id, name, args)
                 asyncio.create_task(self.run_tool(call_id, name, args, prompt))
             elif kind == 'error':
