@@ -104,6 +104,7 @@ def test_settings_need_the_owner_and_hide_secrets(client, box):
 
 
 @pytest.mark.parametrize('change, text', [
+    ({'http': {'on_url': 'http://192.168.1.5/press?a=1&b=2', 'off_url': 'http://192.168.1.5:80/press?b=2&a=1'}}, 'adres stanu'),
     ({'http': {'on_url': 'http://192.168.1.5/x', 'off_url': 'http://192.168.1.5/x'}}, 'adres stanu'), ({'driver': 'tuya_local'}, 'dane połączenia'),
     ({'http': {'on_url': 'ftp://x/y'}}, ''), ({'name': '--'}, 'nazwę'), ({'obcy': 1}, '')])
 def test_bad_settings_are_refused(client, box, change, text):

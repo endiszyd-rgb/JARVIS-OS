@@ -6,7 +6,7 @@
 - Przycisk zasilania komputera (jeden sygnał włącza i wyłącza) jest naciskany tylko przy znanym, przeciwnym stanie i nie częściej niż co 20 s.
 - „Pytaj przed włączeniem/wyłączeniem” wymaga „tak” właściciela w rozmowie albo kliknięcia w panelu. Przez Siri takiego urządzenia nie da się przełączyć. Bramy i palnika nie można dodać jako zwykłego włącznika.
 
-Wykonane kontrole: `pytest -q` **1566 PASS / 78 skip** (`tests/test_switches.py`, 39), vitest 214, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu.
+Wykonane kontrole: `pytest -q` **1567 PASS / 78 skip** (`tests/test_switches.py`, 40), vitest 216, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu.
 
 Ograniczenia: NOT_RUN z prawdziwym urządzeniem Setti/Tuya, Shelly, Home Assistant, komputerem, Gemini i Siri. Bez ściemniania, scen i harmonogramu. Lista dla głosu odświeża się przy następnej rozmowie.
 

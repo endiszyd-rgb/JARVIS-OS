@@ -50,7 +50,7 @@ class Http(Strict):
 
     @property
     def toggles(self):
-        return self.on_url == self.off_url
+        return bool(self.off_url) and _same_url(self.on_url) == _same_url(self.off_url)
 
     @model_validator(mode='after')
     def _toggle(self):

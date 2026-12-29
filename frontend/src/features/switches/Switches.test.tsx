@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SwitchesSettings } from './SwitchesSettings'
@@ -40,6 +40,23 @@ describe('Switches tile', () => {
     await screen.findByText('Biuro: polecenie wysłane, urządzenie nie podało stanu.')
     expect(sent).toEqual([['lamp1', { on: true, confirmed: false }]])
     expect(within(lamp).getByRole('button', { name: 'Włącz' })).toHaveAttribute('aria-pressed', 'false')
+  })
+  it.each(['before', 'during'])('ignores a reading that was started %s the command', async when => {
+    const reads: ((response: Response) => void)[] = []
+    let finish: ((response: Response) => void) | undefined
+    vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit = {}) => path === '/api/v1/devices/switches' ? json({ devices: [LAMP] })
+      : new Promise<Response>(resolve => { if (options.method === 'POST') finish = resolve; else reads.push(resolve) })))
+    const user = userEvent.setup()
+    render(<SwitchesTile credential={KEY} onUnauthorized={vi.fn()} />)
+    await screen.findByText('Odczyt stanu…')
+    await user.click(screen.getByRole('button', { name: 'Włącz' }))
+    if (when === 'during') { await user.click(screen.getByRole('button', { name: 'Odczytaj stan urządzeń' })); await waitFor(() => expect(reads).toHaveLength(2)) }
+    await act(async () => { reads.at(-1)!(json({ on: false })) })
+    expect(screen.getByText('Wysyłam…')).toBeInTheDocument()
+    await act(async () => { finish!(json({ on: true, sent: true, message: 'ok' })) })
+    expect(await screen.findByText('Włączone')).toBeInTheDocument()
+    await act(async () => { reads[0](json({ on: false })) })
+    expect(screen.getByText('Włączone')).toBeInTheDocument()
   })
   it('asks before a command that needs it', async () => {
     const sent = server([PC], { pc01: true }), user = userEvent.setup()

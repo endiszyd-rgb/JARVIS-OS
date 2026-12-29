@@ -15,6 +15,9 @@ export function SwitchesTile({ credential, onUnauthorized }: { credential: strin
   const [asking, setAsking] = useState<{ device: SwitchInfo; on: boolean } | null>(null)
   const unauthorized = useRef(onUnauthorized)
   unauthorized.current = onUnauthorized
+  // A command makes every reading started before it (or during it) out of date.
+  const commands = useRef<Record<string, { count: number; running: number }>>({})
+  const order = (id: string) => commands.current[id] ??= { count: 0, running: 0 }
   const put = (id: string, state: State) => setStates(all => ({ ...all, [id]: state }))
   const failed = (failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 401) unauthorized.current()
@@ -23,16 +26,23 @@ export function SwitchesTile({ credential, onUnauthorized }: { credential: strin
   const refresh = useCallback((signal: AbortSignal) => listSwitches(credential, signal).then(list => {
     if (signal.aborted) return
     setDevices(list)
-    list.forEach(device => { readSwitch(credential, signal, device.id).then(on => { if (!signal.aborted) put(device.id, { on }) })
-      .catch(failure => { if (!signal.aborted) put(device.id, { on: null, note: failed(failure) }) }) })
+    list.forEach(device => {
+      const { count } = order(device.id)
+      const current = () => !signal.aborted && order(device.id).count === count && !order(device.id).running
+      readSwitch(credential, signal, device.id).then(on => { if (current()) put(device.id, { on }) })
+        .catch(failure => { if (current()) put(device.id, { on: null, note: failed(failure) }) })
+    })
   }).catch(failure => { if (!signal.aborted) failed(failure) }), [credential])
   useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => controller.abort() }, [refresh])
 
   async function act(device: SwitchInfo, on: boolean, confirmed = false) {
     if ((on ? device.ask_on : device.ask_off) && !confirmed) { setAsking({ device, on }); return }
+    const mine = order(device.id)
+    mine.count++; mine.running++
     setAsking(null); put(device.id, { on: states[device.id]?.on ?? null, busy: true })
     try { const result = await setSwitch(credential, device.id, on, confirmed); put(device.id, { on: result.on, note: result.on === on ? undefined : result.message }) }
     catch (failure) { put(device.id, { on: null, note: failed(failure) }) }
+    finally { mine.count++; mine.running-- }
   }
 
   if (!devices.length) return null
