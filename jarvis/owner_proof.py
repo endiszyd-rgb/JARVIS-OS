@@ -64,9 +64,14 @@ def _check(claims):
     return claims
 
 
-def issue(key: Ed25519PrivateKey, *, now=None, ttl=MAX_AGE_SECONDS, proof_id=None, **values):
-    """``values``: every claim except v, aud, iat, exp and proof_id. Call it only for a real approval event of the owner."""
+def issue(key: Ed25519PrivateKey, *, now=None, ttl=MAX_AGE_SECONDS, proof_id=None, preview_expires=None, **values):
+    """``values``: every claim except v, aud, iat, exp and proof_id. Call it only for a real approval event of the owner.
+    ``preview_expires``: end of the preview; pass it always when the proof is going to be sent."""
     iat = int(time.time() if now is None else now)
+    if preview_expires is not None:  # epoch seconds on this computer's clock; AutoLogika refuses a proof that outlives its preview
+        ttl = min(ttl, int(preview_expires) - iat)
+        if ttl <= 0:
+            raise ProofError('expired')
     claims = _check({**values, 'v': 1, 'aud': AUDIENCE, 'iat': iat, 'exp': iat + ttl, 'proof_id': proof_id or str(uuid.uuid4())})
     body = json.dumps(claims, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     return _b64(body) + '.' + _b64(key.sign(body))

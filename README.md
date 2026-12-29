@@ -34,9 +34,10 @@ Ograniczenia: NOT_RUN z prawdziwym Bridge (GPT-102/GPT-104 jeszcze nie istnieją
 - `jarvis/owner_proof.py`: wystawianie i wzorcowe sprawdzanie dowodu potwierdzenia według kontraktu GPT-103 (Ed25519, ważność do 60 s, związany z operacją, treścią, warsztatem, sesją i turą). `docs/contracts/owner-proof-vectors.json`: syntetyczne przykłady dla strony AutoLogiki.
 - **Niepodłączone do rozmowy ani do AutoLogiki.** Model nie ma narzędzia ani parametru na dowód.
 
+- Dowód nie żyje dłużej niż podgląd, bo AutoLogika taki odrzuca.
 - Bez jawnej polityki serwera przyjmowany jest tylko kanał `panel`. Właściciel zgodził się 2026-12-28 na zapis przyjęcia po „tak” głosem, więc GPT-104 ma włączyć `voice` świadomie, dla przyjęcia.
 
-Wykonane kontrole: `tests/test_owner_proof.py` **36 PASS**, w tym zgodność podpisów z modułem `crypto` w Node. Pełny `pytest` uruchamia CI.
+Wykonane kontrole: `tests/test_owner_proof.py` **37 PASS**, w tym zgodność podpisów z modułem `crypto` w Node. Pełny `pytest` uruchamia CI.
 
 Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie przed przejętym serwerem JARVIS. „Tak” głosem potwierdza wypowiedź, nie tożsamość. Brak jeszcze przechowywania klucza i parowania.
 
