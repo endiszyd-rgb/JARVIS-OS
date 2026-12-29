@@ -6,6 +6,7 @@ import { RoutineTile } from './RoutineTile'
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
 afterEach(() => vi.unstubAllGlobals())
 const DATA = {
+  revision: 3,
   config: { otworz: { devices: null, heat: false, target: 18 }, zamknij: { devices: null, heat_off: true } },
   devices: [{ id: 'aaaa', name: 'Hala', kind: 'light' }, { id: 'bbbb', name: 'Kompresor', kind: 'plug' }], heating: true,
 }
@@ -50,5 +51,15 @@ it('lets the owner pick devices, starting from all lights', async () => {
   await user.click(screen.getByLabelText('Wyłącz: Kompresor'))
   await user.click(screen.getByLabelText('Włącz ogrzewanie'))
   await user.click(screen.getByRole('button', { name: 'Zapisz' }))
-  await vi.waitFor(() => expect(saved).toEqual([{ otworz: { devices: null, heat: true, target: 18 }, zamknij: { devices: ['aaaa', 'bbbb'], heat_off: true } }]))
+  await vi.waitFor(() => expect(saved).toEqual([{ revision: 3, config: { otworz: { devices: null, heat: true, target: 18 }, zamknij: { devices: ['aaaa', 'bbbb'], heat_off: true } } }]))
+})
+
+it('loads the newer settings instead of overwriting them', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_: RequestInfo | URL, options: RequestInit = {}) => options.method === 'PUT' ? json({ detail: 'x' }, 409) : json(DATA)))
+  const user = userEvent.setup()
+  show()
+  await user.click(await screen.findByRole('button', { name: 'Ustaw, co się włącza i wyłącza' }))
+  await user.click(screen.getByRole('button', { name: 'Zapisz' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('zmieniły się w innym oknie')
+  expect(screen.queryByRole('button', { name: 'Zapisz' })).not.toBeInTheDocument()
 })

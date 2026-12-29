@@ -5,7 +5,7 @@ import './routine.css'
 
 type Action = 'otworz' | 'zamknij'
 interface Config { otworz: { devices: string[] | null; heat: boolean; target: number }; zamknij: { devices: string[] | null; heat_off: boolean } }
-interface Routines { config: Config; devices: { id: string; name: string; kind: string }[]; heating: boolean }
+interface Routines { config: Config; revision: number; devices: { id: string; name: string; kind: string }[]; heating: boolean }
 interface Result { action: Action; wykonano: string[]; nie_wykonano: string[]; brama?: string }
 
 /** Start and end of the workday in one click. Hidden until there is something to switch. The gate is only reported. */
@@ -34,8 +34,13 @@ export function RoutineTile({ credential, onUnauthorized }: { credential: string
   }
   async function save() {
     setBusy('save'); setError('')
-    try { setData(await apiRequest('/api/v1/routines', new AbortController().signal, credential, { method: 'PUT', body: draft }) as Routines); setDraft(null) }
-    catch (failure) { failed(failure, 'Nie udało się zapisać.') } finally { setBusy(null) }
+    try { setData(await apiRequest('/api/v1/routines', new AbortController().signal, credential, { method: 'PUT', body: { revision: data!.revision, config: draft } }) as Routines); setDraft(null) }
+    catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        try { setData(await apiRequest('/api/v1/routines', new AbortController().signal, credential) as Routines); setDraft(null) } catch { /* the message below is enough */ }
+        setError('Ustawienia zmieniły się w innym oknie. Wczytałem nowe, sprawdź je i zmień jeszcze raz.')
+      } else failed(failure, 'Nie udało się zapisać.')
+    } finally { setBusy(null) }
   }
   if (!data || (!data.devices.length && !data.heating)) return null
   const picked = (action: Action, id: string, kind: string) => { const list = draft![action].devices; return list === null ? kind === 'light' : list.includes(id) }

@@ -18,11 +18,12 @@ def run(c, action):
     return response.json()
 
 
-def settings(c, **parts):
-    config = c.get(URL, headers=HEAD).json()['config']
+def settings(c, revision=None, **parts):
+    now = c.get(URL, headers=HEAD).json()
+    config, revision = now['config'], now['revision'] if revision is None else revision
     for name, change in parts.items():
         config[name].update(change)
-    return c.put(URL, headers=HEAD, json=config)
+    return c.put(URL, headers=HEAD, json={'revision': revision, 'config': config})
 
 
 @pytest.fixture
@@ -113,5 +114,8 @@ def test_settings_are_checked_and_need_the_owner(client):  # noqa: F811
     assert client.get(URL).status_code == 401 and client.post(URL + '/run', json={'akcja': 'zamknij'}).status_code == 401
     assert client.post(URL + '/run', headers=HEAD, json={'akcja': 'brama'}).status_code == 422
     for bad in ({'otworz': {'target': 40}}, {'otworz': {'devices': 'x'}}, {'inne': {}}):
-        assert client.put(URL, headers=HEAD, json=bad).status_code == 422
+        assert client.put(URL, headers=HEAD, json={'revision': 0, 'config': bad}).status_code == 422
+    assert settings(client, zamknij={'heat_off': False}).json()['revision'] == 1
+    stale = settings(client, revision=0, otworz={'heat': True})   # a second open window must not undo the change
+    assert stale.status_code == 409 and client.get(URL, headers=HEAD).json()['config']['otworz']['heat'] is False
     assert run(client, 'zamknij') == {'wykonano': ['Nic nie jest ustawione do wyłączenia'], 'nie_wykonano': []}

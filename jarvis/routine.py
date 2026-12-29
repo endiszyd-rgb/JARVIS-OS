@@ -38,14 +38,18 @@ class Config(BaseModel):
 
 
 def load(c):
-    row = c.execute('SELECT value FROM device_config WHERE id=?', (KEY,)).fetchone()
+    row = c.execute('SELECT value,revision FROM device_config WHERE id=?', (KEY,)).fetchone()
+    if row is None:
+        return Config(), 0
     try:
-        return Config.model_validate_json(row[0]) if row else Config()
+        return Config.model_validate_json(row[0]), row[1]
     except ValidationError:
-        return Config()
+        return Config(), row[1]
 
 
-def save(c, incoming):
+def save(c, incoming, expected_revision):
+    if expected_revision != load(c)[1]:
+        raise HTTPException(409, 'Configuration changed; reload and retry')
     try:
         config = Config.model_validate(incoming)
     except ValidationError as exc:

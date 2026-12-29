@@ -2367,6 +2367,10 @@ def create_app(db_path=None, api_key=None):
     class RoutineRun(Strict):
         akcja:Literal['otworz','zamknij']
 
+    class RoutinesUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
     routine_running=set()   # steps that outlive the answer
 
     def routine_parts():
@@ -2377,7 +2381,7 @@ def create_app(db_path=None, api_key=None):
         return any(d.enabled for d in devices) or heating.enabled and not heating.ready()
 
     async def run_routine(action,source):
-        config,devices,heating=await run_in_threadpool(routine_parts)
+        (config,_),devices,heating=await run_in_threadpool(routine_parts)
         closing=action==routine.CLOSE; part=getattr(config,action); on=not closing
         steps=[]; left=[]
         async def switch(device):
@@ -2408,14 +2412,15 @@ def create_app(db_path=None, api_key=None):
 
     @api.get('/routines',dependencies=[Depends(auth)])
     def routines_read():
-        config,devices,heating=routine_parts()
-        return {'config':config.model_dump(),'devices':[{'id':d.id,'name':d.name,'kind':d.kind} for d in devices if d.enabled],
+        (config,revision),devices,heating=routine_parts()
+        return {'config':config.model_dump(),'revision':revision,'devices':[{'id':d.id,'name':d.name,'kind':d.kind} for d in devices if d.enabled],
                 'heating':heating.enabled and not heating.ready()}
 
     @api.put('/routines',dependencies=[Depends(auth)])
-    def routines_write(body:dict):
+    def routines_write(body:RoutinesUpdate):
         with db() as c:
-            routine.save(c,body); audit(c,'workshop.routines_changed',{})
+            c.execute('BEGIN IMMEDIATE')
+            routine.save(c,body.config,body.revision); audit(c,'workshop.routines_changed',{})
         return routines_read()
 
     @api.post('/routines/run',dependencies=[Depends(auth)])

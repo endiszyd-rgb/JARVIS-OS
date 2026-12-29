@@ -6,7 +6,7 @@
 - Gdy przy zamykaniu palnik nie odpowiada, wyłączenie jest ponawiane do skutku, także po wyraźnym błędzie.
 - Karta „Czy to przyjęcie się zapisało?” jest teraz także w widoku Warsztat, do którego odsyła JARVIS. Wcześniej była tylko na Pulpicie i w widoku AutoLogika.
 
-Wykonane kontrole: `pytest -q` **1679 PASS / 77 skip** (`tests/test_routine.py`, 11), vitest 238, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+Wykonane kontrole: `pytest -q` **1679 PASS / 77 skip** (`tests/test_routine.py`, 11), vitest 239, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
 
 Ograniczenia: NOT_RUN z prawdziwymi światłami, palnikiem, bramą, Gemini i Siri. Brama jednoprzyciskowa bez czujnika nie podaje stanu, więc JARVIS każe ją sprawdzić. Alarm, okna i kompresor bez sterowania zostają po stronie człowieka.
 
