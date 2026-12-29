@@ -69,14 +69,23 @@ def test_everything_that_failed_or_asks_is_named(client, box, heated):  # noqa: 
 
 
 @pytest.mark.parametrize('state, remark', [('closed', 'zamknięta'), ('open', 'otwarta'), ('stopped', 'w połowie'), ('unknown', 'Nie wiem'), ('impulse', 'Nie wiem')])
-def test_the_gate_is_only_reported(client, box, state, remark):  # noqa: F811
+def test_what_is_said_about_the_gate_when_closing(state, remark):
+    assert remark in routine.gate_remark(True, state)
+    assert routine.gate_remark(True, None) is None and routine.gate_remark(False, 'open') is None
+
+
+@pytest.mark.parametrize('reported, closing, opening', [
+    (True, 'Brama jest otwarta.', None), (False, 'Brama jest zamknięta.', 'Brama jest zamknięta.'), (None, 'Nie wiem, czy brama jest zamknięta. Sprawdź ją.', None)])
+def test_the_gate_is_read_but_never_moved(client, box, reported, closing, opening):  # noqa: F811
     put(client, lamp(box, 'Hala', 'a'))
-    revision = client.get('/api/v1/devices/gate/config', headers=HEAD).json()['revision']
     http = {name: f'{box.url}/gate/{name[:-4]}' for name in ('open_url', 'close_url', 'stop_url')}
+    if reported is not None:
+        box.states['gate'] = reported
+        http.update(status_url=f'{box.url}/gate/state', status_open_match='"ison": true')
+    revision = client.get('/api/v1/devices/gate/config', headers=HEAD).json()['revision']
     assert client.put('/api/v1/devices/gate/config', headers=HEAD, json={'revision': revision, 'config': {'driver': 'http', 'http': http}}).status_code == 200
-    assert remark in str(routine.gate_remark(True, state))
-    result = run(client, 'zamknij')
-    assert result['brama'] == 'Nie wiem, czy brama jest zamknięta. Sprawdź ją.' and not any(name == 'gate' for name, _ in box.calls)
+    assert run(client, 'zamknij').get('brama') == closing and run(client, 'otworz').get('brama') == opening
+    assert {action for name, action in box.calls if name == 'gate'} <= {'state'}
 
 
 def test_a_slow_device_does_not_hold_the_answer_and_is_not_cut_off():

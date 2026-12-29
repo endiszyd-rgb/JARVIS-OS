@@ -2402,7 +2402,7 @@ def create_app(db_path=None, api_key=None):
         with db() as c: gate_config,_=gate.load(c)
         state=None
         if gate_config.driver not in ('disabled','simulator'):
-            try: state=(await asyncio.wait_for(run_gate('status',source),5)).get('gate',{}).get('state','unknown')
+            try: state=(await asyncio.wait_for(run_gate('status',source),5)).get('state','unknown')
             except (HTTPException,asyncio.TimeoutError): state='unknown'
         result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
         remark=routine.gate_remark(closing,state)
