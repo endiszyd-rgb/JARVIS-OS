@@ -412,3 +412,24 @@ def test_nothing_is_sent_while_another_intake_is_on_its_way():
         go.set()
         assert (await first)['etap'] == 'zapisano' and (await two.yes())['etap'] == 'zapisano' and server.saved() == 2
     run(scenario())
+
+
+@pytest.mark.parametrize('again', ['yes', 'update'])
+@pytest.mark.parametrize('told_elsewhere', [False, True])
+def test_a_saved_intake_is_recognised_after_its_preview_expired(again, told_elsewhere):
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), intake_flow.Journal()
+        talk = Talk(server, journal)
+        await talk.intake.update(SAID)
+        lost(server, saved=True)
+        server.hooks['/operations/{operation_id}'] = lambda r, b: httpx.ConnectError('x')
+        assert (await talk.yes())['etap'] == 'nieznany_wynik'
+        del server.hooks['/operations/{operation_id}']
+        talk.wait(400)
+        if told_elsewhere:  # another conversation asked first and closed the entry
+            assert len((await Talk(server, journal).intake.update({'klient': 'Ewa Nowak'}))['poprzednie_przyjecia']) == 1 and journal.open() == []
+        answer = await (talk.yes() if again == 'yes' else talk.intake.update({'usterka': 'stuka z przodu'}))
+        assert answer['etap'] == 'zapisano' and talk.intake.draft.fields == {} and talk.intake.question is None
+        assert len(server.sent('/intake/preview')) == 1 and server.saved() == 1
+        assert (await talk.intake.update({'klient': 'Ewa Nowak'}))['etap'] == 'dane'
+    run(scenario())

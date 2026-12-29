@@ -85,6 +85,7 @@ class Intake:
         self.bay = None                       # name asked for by the owner
         self.options, self.counter = {}, 0
         self.preview = None
+        self.mine = None                      # sent by this conversation, result not known here yet
         self.earlier = []                     # saved intakes the owner has not been told about yet
 
     # ------------------------------------------------------------------ what the model may call
@@ -150,7 +151,7 @@ class Intake:
 
     def _reset(self):
         self.draft = Draft()
-        self.customer = self.vehicle = self.bay = self.preview = None
+        self.customer = self.vehicle = self.bay = self.preview = self.mine = None
         self.options = {}
 
     def _reply(self, stage, text, **more):
@@ -178,20 +179,23 @@ class Intake:
     async def _unsettled(self, skip=None):
         """An operation whose fate is unknown blocks everything else, also in other conversations: a second intake could be
         a duplicate. One of another conversation that was saved is reported next to the answer, not instead of it."""
-        for sent in self.journal.open():
+        rows = self.journal.open()
+        if self.mine is not None and self.mine not in rows:
+            rows.append(self.mine)  # another conversation has settled it, but this one still holds its draft
+        for sent in rows:
             if sent.operation_id == skip:
                 continue
             outcome = await self.client.resolve(sent)
             if outcome.state == 'saved':
-                own, result = self.question == sent.operation_id, self._saved(outcome.receipt)
+                own, result = sent == self.mine, self._saved(outcome.receipt)
                 if own:
                     return result
                 self.earlier.append(result)
                 continue
             if outcome.state == 'expired':
                 self.journal.remove(sent.operation_id)
-                if self.question == sent.operation_id:
-                    self.preview = None
+                if sent == self.mine:
+                    self.mine = self.preview = None
                 continue
             if outcome.state == 'not_saved' and self.question == sent.operation_id and self._left() > MIN_LEFT_SECONDS:
                 return self._reply('potwierdz', 'Poprzednia próba jeszcze się nie zapisała. ' + bridge.spoken(self.preview.display), wymaga_potwierdzenia=True)
@@ -351,31 +355,37 @@ class Intake:
             if preview is None or question != preview.operation_id:
                 return self._reply('blad', 'To pytanie jest już nieaktualne. Przeczytaj dane jeszcze raz.')
             if self._left() <= MIN_LEFT_SECONDS:
+                blocked = await self._unsettled()  # first: it may have been saved by an earlier attempt
+                if blocked:
+                    return blocked
                 self.preview = None
-                return await self._unsettled() or await self._next()  # asks again, about a fresh preview
+                return await self._next()  # asks again, about a fresh preview
             blocked = await self._unsettled(skip=preview.operation_id)
             if blocked:
                 return blocked
             if any(row.operation_id != preview.operation_id for row in self.journal.open()):
                 return self._waiting('not_saved')  # another conversation has just sent its own; no await from here to add()
             sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
-            earlier = any(row.operation_id == sent.operation_id for row in self.journal.open())
+            earlier = self.mine == sent
             proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
             self.journal.add(sent)  # before anything is sent; if this fails, nothing is sent
+            self.mine = sent
             try:
                 outcome = await self.client.commit(preview, proof)
             except BridgeError as exc:  # refused on this side, nothing went out
                 if not earlier:
                     self.journal.remove(sent.operation_id)
+                    self.mine = None
                 return self._refused(exc)
             if outcome.state == 'saved':
                 return self._saved(outcome.receipt)
             if outcome.state == 'expired':
                 self.journal.remove(sent.operation_id)
-                self.preview = None
+                self.mine = self.preview = None
                 return await self._next()
             if not earlier and outcome.error is not None and outcome.error.code in ANSWERED:
                 self.journal.remove(sent.operation_id)
+                self.mine = None
                 return self._refused(outcome.error)
             if outcome.state == 'not_saved':
                 return self._reply('potwierdz', 'Nie udało się zapisać. Spróbować jeszcze raz? ' + bridge.spoken(preview.display), wymaga_potwierdzenia=True)
@@ -384,7 +394,7 @@ class Intake:
 
     def _saved(self, receipt):
         self.journal.remove(receipt.operation_id)
-        if self.question == receipt.operation_id:
+        if self.mine is not None and self.mine.operation_id == receipt.operation_id:
             self._reset()  # an intake left by an earlier conversation must not wipe what is being dictated now
         start = datetime.fromisoformat(receipt.appointment.start_at).astimezone(WARSAW)
         return {'etap': 'zapisano', 'zapisano_w_autologice': True, 'numer_zlecenia': receipt.order.order_number, 'klient': receipt.customer.name,
