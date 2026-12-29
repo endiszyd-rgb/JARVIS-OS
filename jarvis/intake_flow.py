@@ -357,17 +357,18 @@ class Intake:
             preview = self.preview
             if preview is None or question != preview.operation_id:
                 return self._reply('blad', 'To pytanie jest już nieaktualne. Przeczytaj dane jeszcze raz.')
+            blocked = await self._unsettled(skip=preview.operation_id)
+            if blocked:
+                return blocked
+            # Last checks: nothing is awaited from here until the operation is signed and written down.
             if self._left() <= MIN_LEFT_SECONDS:
                 blocked = await self._unsettled()  # first: it may have been saved by an earlier attempt
                 if blocked:
                     return blocked
                 self.preview = None
                 return await self._next()  # asks again, about a fresh preview
-            blocked = await self._unsettled(skip=preview.operation_id)
-            if blocked:
-                return blocked
             if any(row.operation_id != preview.operation_id for row in self.journal.open()):
-                return self._waiting('not_saved')  # another conversation has just sent its own; no await from here to add()
+                return self._waiting('not_saved')  # another conversation has just sent its own
             sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
             earlier = self.mine == sent
             proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())

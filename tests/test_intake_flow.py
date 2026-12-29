@@ -456,3 +456,20 @@ def test_clocks_too_far_apart_are_reported_before_the_question():
         answer = await talk.intake.update(SAID)
         assert answer['blad'] == bridge.MESSAGES['CLOCK_SKEW'] and talk.intake.question is None
     run(scenario())
+
+
+def test_a_preview_that_expires_during_the_lookup_of_another_intake_is_not_signed():
+    async def scenario():
+        server, journal = Workshop([JAN], [JEEP]), intake_flow.Journal()
+        talk = Talk(server, journal)
+        await talk.intake.update(SAID)
+        old = talk.intake.question
+        journal.add(intake_flow.Sent('33333333-3333-4333-8333-333333333333', 'a' * 64, 'gen_demo'))
+        talk.wait(294)
+
+        def slow(request, body):
+            talk.wait(7)
+            return 200, {'state': 'EXPIRED', 'operation_id': '33333333-3333-4333-8333-333333333333'}
+        server.hooks['/operations/{operation_id}'] = slow
+        assert (await talk.yes())['wymaga_potwierdzenia'] is True and talk.intake.question != old and talk.signed == []
+    run(scenario())
