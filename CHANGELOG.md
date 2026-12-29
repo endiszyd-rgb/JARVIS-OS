@@ -1,3 +1,15 @@
+## Niewydane — JARVIS sam zwraca uwagę, CL-504 (2026-12-29)
+
+- **Otwarta brama** dłużej niż ustawiony czas, a po godzinach już po 10 minutach. Powiadomienie dodaje, że działa ogrzewanie.
+- **Włączone po godzinach:** wybrane światła i urządzenia oraz ogrzewanie. Grzanie na czas jest pomijane, bo samo się skończy.
+- **Komputer JARVIS-a:** mało miejsca, przegrzanie, słaby zasilacz, brak kopii.
+- Ustawienia: Powiadomienia → JARVIS sam zwróci uwagę. Domyślnie wszystko jest wyłączone. JARVIS sprawdza co 5 minut, mówi raz i niczego sam nie przełącza. Nieudany odczyt nie znaczy ani „otwarte”, ani „zamknięte”.
+- **Poprawka raportu wieczornego i procedury zamykania:** brama bez czujnika miała po wysłaniu „zamknij” stan zapamiętany i raport mówił „Sprawdzone: brama zamknięta”, choć nikt tego nie odczytał. Teraz mówi „Nie wiem, czy brama jest zamknięta”, a w panelu i w rozmowie stan ma dopisek „prawdopodobnie”.
+
+Wykonane kontrole: `pytest -q` **1718 PASS / 77 skip** (`tests/test_watch.py`, 18), vitest 249, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+
+Ograniczenia: NOT_RUN z prawdziwą bramą, czujnikiem, światłami, palnikiem i telefonem. Bez czujnika położenia JARVIS nie ostrzeże o otwartej bramie. Zamknięcia i ponownego otwarcia między dwoma sprawdzeniami nie zauważy. Po restarcie trwający problem zgłosi jeszcze raz.
+
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 
 - **Wieczorny** mówi, co zostało włączone, czy brama jest zamknięta i czy ogrzewanie jest wyłączone. Uspokajające „Sprawdzone: …” pojawia się tylko wtedy, gdy każde urządzenie odpowiedziało. Czego JARVIS nie wie, to nazywa.
