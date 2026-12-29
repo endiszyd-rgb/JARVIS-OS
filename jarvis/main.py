@@ -30,7 +30,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host, db_check
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, active_order, intake_draft, intake_journal, switches, host, db_check
 from .body_limit import BodyLimit
 from . import push
 from .runtime_config import RuntimeConfig, readiness
@@ -1927,8 +1927,11 @@ def create_app(db_path=None, api_key=None):
             results=await asyncio.gather(*(switch(d) for d in chosen))
             if not any(ok for _,ok in results): return {'blad':' '.join(text for text,_ in results)}
             return {'wykonano':[text for text,_ in results]}
+        async def warsztat(args):
+            return await run_routine(args['akcja'],'voice')
         if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
         if any(d.enabled for d in switch_config().devices): handlers['wlacznik']=wlacznik
+        if routine_possible(): handlers['warsztat']=warsztat
         if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
         return handlers
 
@@ -2281,9 +2284,9 @@ def create_app(db_path=None, api_key=None):
         if not result['sent']: raise HTTPException(502,'Powiadomienie nie zostało przyjęte; włącz powiadomienia na tym urządzeniu ponownie')
         return result
 
-    async def burner_heat(on,target,ramp,source,minutes=None):
+    async def burner_heat(on,target,ramp,source,minutes=None,insist=False):
         config=burner_config()
-        sent,plan=await burner_monitor.command(config,on,target,ramp,minutes)
+        sent,plan=await burner_monitor.command(config,on,target,ramp,minutes,insist)
         if on and 'target' in sent: message=f"Ogrzewanie do {sent['target']:.1f} °C".replace('.',',')
         else: message='Ogrzewanie włączone' if on else 'Ogrzewanie wyłączone'
         if on and 'ramp' in sent: message+=f", dojście {sent['ramp']} min"
@@ -2359,6 +2362,70 @@ def create_app(db_path=None, api_key=None):
         if device.asks(body.on) and not body.confirmed: raise HTTPException(409,'confirmation_required')
         result=await run_switch(device,body.on,'panel')
         return {'on':result['stan'],'sent':result['wyslano'],'message':switches.spoken(device,body.on,result)}
+
+    # ---- Opening and closing the workshop (CL-503) ----
+    class RoutineRun(Strict):
+        akcja:Literal['otworz','zamknij']
+
+    class RoutinesUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    routine_running=set()   # steps that outlive the answer
+
+    def routine_parts():
+        with db() as c: return routine.load(c),switches.load(c)[0].devices,burner.load(c)[0]
+
+    def routine_possible():
+        _,devices,heating=routine_parts()
+        return any(d.enabled for d in devices) or heating.enabled and not heating.ready()
+
+    async def run_routine(action,source):
+        (config,_),devices,heating=await run_in_threadpool(routine_parts)
+        closing=action==routine.CLOSE; part=getattr(config,action); on=not closing
+        steps=[]; left=[]
+        async def switch(device):
+            try: result=await run_switch(device,on,source)
+            except HTTPException as exc: return str(exc.detail),False
+            return switches.spoken(device,on,result),result['stan'] is on or result['stan'] is None and result['wyslano']
+        async def heat():
+            try:
+                _,message=await burner_heat(on,None if closing else part.target,None,source,insist=closing)
+                return message,True
+            except HTTPException as exc:
+                return ('Ogrzewanie NIE jest wyłączone: ' if closing else 'Ogrzewanie: ')+str(exc.detail)+('. Będę próbować dalej.' if closing else ''),False
+        for device in routine.chosen(part,devices):
+            if device.asks(on): left.append(f'{device.name}: wymaga osobnego potwierdzenia')
+            else: steps.append((device.name,switch(device)))
+        if heating.enabled and not heating.ready() and (part.heat_off if closing else part.heat): steps.append(('Ogrzewanie',heat()))
+        done,problems=await routine.gather(steps,routine_running)
+        with db() as c: gate_config,_=gate.load(c)
+        state=None
+        if gate_config.driver not in ('disabled','simulator'):
+            try: state=(await asyncio.wait_for(run_gate('status',source),5)).get('state','unknown')
+            except (HTTPException,asyncio.TimeoutError): state='unknown'
+        result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
+        remark=routine.gate_remark(closing,state)
+        if remark: result['brama']=remark
+        with db() as c: audit(c,'workshop.'+('closed' if closing else 'opened'),{'source':source,'done':len(done),'failed':len(problems),'left':len(left),'gate':state})
+        return result
+
+    @api.get('/routines',dependencies=[Depends(auth)])
+    def routines_read():
+        (config,revision),devices,heating=routine_parts()
+        return {'config':config.model_dump(),'revision':revision,'devices':[{'id':d.id,'name':d.name,'kind':d.kind} for d in devices if d.enabled],
+                'heating':heating.enabled and not heating.ready()}
+
+    @api.put('/routines',dependencies=[Depends(auth)])
+    def routines_write(body:RoutinesUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            routine.save(c,body.config,body.revision); audit(c,'workshop.routines_changed',{})
+        return routines_read()
+
+    @api.post('/routines/run',dependencies=[Depends(auth)])
+    async def routines_run(body:RoutineRun):
+        return await run_routine(body.akcja,'panel')
 
     @api.get('/config/switches',dependencies=[Depends(auth)])
     def switches_config_read():

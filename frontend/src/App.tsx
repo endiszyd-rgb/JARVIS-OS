@@ -28,6 +28,7 @@ import { ChangesPanel } from './features/changes/ChangesPanel'
 import { CamerasPanel } from './features/cameras/CamerasPanel'
 import { HeatingPanel } from './features/heating/HeatingPanel'
 import { AccountPanel } from './features/account/AccountPanel'
+import { RoutineTile } from './features/routine/RoutineTile'
 import { UnresolvedIntakes } from './features/intake/UnresolvedIntakes'
 import { HostCard } from './features/host/HostCard'
 import { KioskPanel } from './features/kiosk/KioskPanel'
@@ -187,6 +188,7 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
     <div className="dashboard-grid">
       {(role === 'owner' || role === 'operator') && <GateTile credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
       <section className="panel" aria-labelledby="current-state-title"><h2 className="panel-heading" id="current-state-title"><Activity aria-hidden="true" />Stan systemu</h2><p className="panel-description">Gotowość Core i bieżące ustawienia. To nie jest potwierdzenie połączenia z usługami zewnętrznymi.</p><ul className="status-list">
         <StatusRow title="Core" description="Konfiguracja i lokalna baza danych" badge={ready ? 'Gotowy' : 'Wymaga uwagi'} tone={ready ? 'tone-good' : 'tone-warning'} />

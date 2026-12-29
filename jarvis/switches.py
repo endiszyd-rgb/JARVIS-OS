@@ -324,7 +324,7 @@ class Controller:
     @staticmethod
     def _error(device, exc):
         if isinstance(exc, HTTPException):
-            detail = str(exc.detail).replace('Gate controller', 'Urządzenie').replace('for this gate', '')
+            detail = str(exc.detail).replace('Gate controller answered HTTP', 'Urządzenie odpowiedziało błędem').replace('Gate controller is unreachable', 'brak odpowiedzi').replace('Gate controller', 'Urządzenie').replace('for this gate', '')
             return HTTPException(exc.status_code if exc.status_code in (501, 503) else 502, f'{device.name}: {detail[:200]}')
         if isinstance(exc, network.NetworkDenied):
             return HTTPException(502, f'{device.name}: adres jest poza siecią warsztatu')

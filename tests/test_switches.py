@@ -283,7 +283,7 @@ def test_by_voice(client, box):
     assert one == {'wykonano': ['Biuro: włączone.']} and several['pasuja'] == ['Hala lewa', 'Hala prawa'] and len(every['wykonano']) == 3
     assert state['stan'] == {'Biuro': 'włączone', 'Hala lewa': 'włączone', 'Hala prawa': 'włączone', 'Kompresor': 'wyłączone'}
     assert missing['blad'] and 'Kompresor' in missing['dostepne'] and nameless['blad']
-    assert 'k' not in box.states and script.optional_tools == ('wlacznik',)
+    assert 'k' not in box.states and script.optional_tools == ('wlacznik', 'warsztat')
 
 
 OFF = {'akcja': 'wylacz', 'nazwa': 'komputer'}
