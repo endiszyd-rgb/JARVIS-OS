@@ -1,3 +1,15 @@
+## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
+
+- **Wieczorny** mówi, co zostało włączone, czy brama jest zamknięta i czy ogrzewanie jest wyłączone. Uspokajające „Sprawdzone: …” pojawia się tylko wtedy, gdy każde urządzenie odpowiedziało. Czego JARVIS nie wie, to nazywa.
+- **Poranny** mówi, ile aut jest na dziś, po terminie i do odbioru w AutoLogice, jakie są zadania z terminem, alarmy palnika i kłopoty z Raspberry.
+- Trafiają do powiadomień i na telefon o ustawionej godzinie (Powiadomienia → Raport poranny i wieczorny). Domyślnie są wyłączone. „Pokaż teraz” i „Jarvis, raport wieczorny” niczego nie wysyłają.
+- Po restarcie spóźniony raport przychodzi najwyżej godzinę później. Każdy najwyżej raz dziennie. Bez zegara z sieci raport czeka.
+- Raport niczego nie przełącza i nie rusza bramy. Na telefon nie idą nazwiska klientów ani numery rejestracyjne z AutoLogiki; treść własnych zadań jest pokazana.
+
+Wykonane kontrole: `pytest -q` **1700 PASS / 77 skip** (`tests/test_report.py`, 18), vitest 244, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+
+Ograniczenia: NOT_RUN z prawdziwym telefonem, urządzeniami, AutoLogiką, Gemini i Siri. Raport nie przyjdzie, gdy Raspberry jest wyłączone albo bez internetu. Urządzenie bez odczytu stanu zawsze będzie na liście „nie znam stanu”.
+
 ## Niewydane — otwieranie i zamykanie warsztatu, CL-503 (2026-12-29)
 
 - „Jarvis, zamykamy warsztat” albo przycisk w widoku Warsztat: światła i ogrzewanie wyłączają się naraz. „Otwieramy” włącza światła, a ogrzewanie tylko wtedy, gdy właściciel to ustawi. Listę urządzeń wybiera się na tej samej karcie.
