@@ -1,3 +1,178 @@
+## Niewydane — wszystkie gotowe zmiany razem, Sprint 1 (2026-12-29)
+
+- Gałąź `integracja/sprint-1` łączy PR #14–#28 w jedną całość. Poza kodem z tych PR-ów są w niej trzy rzeczy:
+- **Alarm na telefon** obejmuje też nieudane wyłączenie palnika i niewykonany koniec grzania na czas.
+- **Powrót do 0.25.0 nie psuje bramy.** Potwierdzenie działania „stop” jest zapisane osobno. Wcześniej stara wersja nie rozumiała zapisanych ustawień i po cichu przechodziła na symulator bramy.
+- Po takim powrocie i zmianie sterownika bramy w starej wersji „stop” trzeba sprawdzić od nowa.
+
+Wykonane kontrole: `pytest -q` **1668 PASS / 77 skip**, vitest 234, typecheck i build PASS. Baza utworzona przez 0.25.0 (brama, palnik, zadania) otwarta w tej wersji, zapisana i otwarta z powrotem w 0.25.0: dane i ustawienia zachowane.
+
+Ograniczenia: takie jak w poszczególnych opisach niżej. NOT_RUN z prawdziwymi urządzeniami, telefonem, Gemini i AutoLogiką. Zapis przyjęcia auta do AutoLogiki pozostaje ukryty do czasu sparowania.
+
+## Niewydane — ogrzewanie: pewne wyłączanie, grzanie na czas, wolne, CL-302 (2026-12-29)
+
+- **Wyłączenie jest ponawiane do skutku**: z harmonogramu także po restarcie JARVIS-a, a ręczne wtedy, gdy nie wiadomo, czy doszło (nie czeka przy tym na zegar z sieci). Wcześniej jedno nieudane polecenie albo restart w tej chwili zostawiały palnik włączony, np. na cały weekend. Spóźnionego włączenia (ponad 3 minuty) JARVIS nadal nie nadrabia. Jeśli po takim nieudanym wyłączeniu palnik grzeje, a według harmonogramu trwa już czas grzania, JARVIS ustawia temperaturę z harmonogramu.
+- **Grzanie na czas** (15 minut–12 godzin): „grzej do 20 przez dwie godziny”. Potem wraca poprzednia temperatura albo ogrzewanie się wyłącza. Harmonogram w tym czasie czeka. Koniec jest zapisany przed wysłaniem polecenia, więc przetrwa restart. Palnika wyłączonego w międzyczasie na jego panelu JARVIS nie zapali.
+- **Wolne:** „nie grzej do poniedziałku” wstrzymuje włączanie z harmonogramu do 60 dni; wyłączanie działa dalej. Ustawia to właściciel w panelu albo głosem.
+- Ręczne polecenie zastępuje to, czego harmonogram jeszcze nie wykonał. Zmieniony harmonogram liczy się od chwili zapisu.
+
+Wykonane kontrole: `pytest -q` **1634 PASS / 77 skip** (`tests/test_heating.py`, 25), vitest 228, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu, z symulatorem palnika.
+
+Ograniczenia: NOT_RUN z prawdziwym palnikiem, Gemini i Siri. Koniec grzania na czas i harmonogram wykonuje JARVIS: przy wyłączonym Raspberry palnik trzyma ostatnią nastawę. Gdy wyłączenie nie doszło, a ktoś potem włączył grzanie na panelu palnika, JARVIS po odzyskaniu kontaktu je wyłączy.
+
+## Niewydane — „sprawdziłem” dla niepewnych przyjęć, CL-104 (2026-12-29)
+
+- Gdy połączenie urwie się przy zapisie i AutoLogika nie odpowie, JARVIS nie przyjmuje następnych aut. Teraz właściciel może to sam rozstrzygnąć na Pulpicie albo w widoku Warsztat.
+- „Zlecenie jest w AutoLogice”: podyktowany szkic znika, więc auto nie zapisze się drugi raz. „Nie ma go”: szkic zostaje i można go potwierdzić od nowa.
+- Odpowiedzieć można dopiero 10 minut po wysłaniu (po restarcie: 10 minut od startu), bo wcześniej spóźniony zapis mógłby jeszcze dotrzeć. Czas nie zależy od zegara komputera.
+
+Wykonane kontrole: `pytest -q` **1621 PASS / 77 skip** (`tests/test_intake_resume.py`, 23), vitest 226, typecheck i build PASS.
+
+Ograniczenia: NOT_RUN z prawdziwą AutoLogiką, Gemini i mikrofonem. Karta pokazuje tylko godzinę wysłania, bo dziennik celowo nie trzyma danych klienta. Do czasu parowania z AutoLogiką karta się nie pojawi.
+
+## Niewydane — kopia bazy na pendrivie, CL-306 (2026-12-29)
+
+- Podłączasz dowolny pendrive do Raspberry i w System → Komputer JARVIS-a raz klikasz „Zapisuj kopie na…”. Od tej chwili kopia powstaje co noc i po każdym podłączeniu tego pendrive'a. Zostaje 14 ostatnich, a inne pliki na nim są nietknięte.
+- Pendrive, którego właściciel nie wybrał, jest tylko pokazany na liście. JARVIS go nie otwiera i niczego na nim nie zapisuje.
+- Kopia jest sprawdzana przed zapisem i jeszcze raz odczytywana z pendrive'a. Uszkodzona baza na niego nie trafia. Brak miejsca, błąd zapisu i kopia starsza niż 3 dni są w ostrzeżeniach.
+- **Nowa karta pamięci:** instalator sam znajduje kopię na podłączonym pendrivie i odtwarza bazę, ustawienia i klucz właściciela.
+
+Wykonane kontrole: `pytest -q` **1617 PASS / 77 skip** (`tests/test_usb_backup.py`, 15; z zastępczym poleceniem `sqlite3`), vitest 221, typecheck i build PASS. Próba na arm64 z systemd (wybór, kopia po kliknięciu i po nocnej, nowa karta) jest w `scripts/rpi_ci_check.sh`, krok 6: PASS na 3620d3d. Testy Windows wykryły tam brak `os.O_NONBLOCK`; po poprawce PASS na 8c91b9f.
+
+Ograniczenia: NOT_RUN z prawdziwym pendrive'em i fizycznym Raspberry Pi; wykrycie podłączenia (udev) nie jest sprawdzone. Kopia na pendrivie nie jest szyfrowana i zawiera klucze JARVIS-a. Formaty: FAT32, exFAT, ext4.
+
+## Niewydane — Raspberry Pi bez opieki, CL-306 (2026-12-29)
+
+- **Po zaniku prądu:** Raspberry nie ma własnego zegara, więc harmonogram ogrzewania czeka, aż zegar ustawi się z sieci. Bez sieci harmonogram nie ruszy; ogrzewanie włączysz ręcznie.
+- **Uszkodzona baza:** przed startem JARVIS sprawdza bazę i w razie prawdziwego uszkodzenia przywraca najnowszą dobrą kopię. Uszkodzony plik zostaje w folderze kopii, a właściciel dostaje powiadomienie. Bez dobrej kopii niczego nie zmienia.
+- **Zawieszenie:** gdy program nie odpowiada przez 3 minuty, systemd uruchamia go ponownie. Po powrocie do starszej wersji ten nadzór się nie włącza.
+- **Nieudane starty:** JARVIS próbuje co 10 s bez końca. Wcześniej poddawał się po 10 próbach.
+- **System → Komputer JARVIS-a** i „Jarvis, stan systemu”: wolne miejsce, temperatura, za niskie napięcie zasilacza, zegar i ostatnia nocna kopia.
+
+Wykonane kontrole: `pytest -q` **1600 PASS / 79 skip** (`tests/test_host.py`, 27), vitest 219, typecheck i build PASS. Próba na arm64 z systemd na GitHubie (zawieszenie, uszkodzona baza, aktualizacja, powrót): PASS na pierwszej wersji tej zmiany.
+
+Ograniczenia: NOT_RUN na fizycznym Raspberry Pi. Przywrócona kopia jest z ostatniej nocy, więc późniejsze zadania i notatki przepadają. Kopie leżą na tej samej karcie; kopia poza kartą to osobna zmiana wyżej.
+
+## Niewydane — światła, gniazdka i komputery, CL-304 (2026-12-29)
+
+- Ustawienia → Urządzenia: właściciel dodaje światła, gniazdka, komputery i inne włączniki po nazwie. Połączenia: Setti/Tuya w sieci lokalnej (z wyszukiwaniem i pobraniem klucza), adres HTTP (Shelly, Tasmota, ESP32) i Home Assistant. Przyciski są na Pulpicie i w widoku Warsztat.
+- Głosem i przez Siri: „zgaś światło w biurze”, „włącz wszystkie światła”, „co jest włączone”. Gdy nazwa pasuje do kilku urządzeń, JARVIS pyta.
+- JARVIS podaje stan odczytany z urządzenia. Gdy go nie zna, mówi tylko, że wysłał polecenie.
+- Przycisk zasilania komputera (jeden sygnał włącza i wyłącza) jest naciskany tylko przy znanym, przeciwnym stanie i nie częściej niż co 20 s.
+- „Pytaj przed włączeniem/wyłączeniem” wymaga „tak” właściciela w rozmowie albo kliknięcia w panelu. Przez Siri takiego urządzenia nie da się przełączyć. Bramy i palnika nie można dodać jako zwykłego włącznika.
+
+Wykonane kontrole: `pytest -q` **1567 PASS / 78 skip** (`tests/test_switches.py`, 40), vitest 216, typecheck i build PASS, podgląd panelu w Chrome na komputerze i w szerokości telefonu.
+
+Ograniczenia: NOT_RUN z prawdziwym urządzeniem Setti/Tuya, Shelly, Home Assistant, komputerem, Gemini i Siri. Bez ściemniania, scen i harmonogramu. Lista dla głosu odświeża się przy następnej rozmowie.
+
+## Niewydane — wznawianie przyjęcia i trwały dziennik, CL-104 (2026-12-29)
+
+- Niedokończone przyjęcie czeka 2 godziny na następną rozmowę tego samego właściciela. JARVIS raz pyta, czy je dokończyć, i nie miesza go z nowo dyktowanym autem. Podsumowanie trzeba potwierdzić od nowa.
+- Wysłane operacje o nieznanym wyniku zostają w bazie JARVIS-a (`jarvis/intake_journal.py`), więc blokada dubla działa także po restarcie. Zapisane są tylko identyfikatory i skrót, bez danych klienta. Nieczytelny wpis zatrzymuje zapis.
+- Zakończenie rozmowy czeka na trwający zapis. Spóźnione „tak” po jej końcu niczego nie zapisuje.
+- Nadal ukryte do czasu parowania z AutoLogiką.
+
+Wykonane kontrole: `pytest -q` **1529 PASS / 78 skip**, w tym `tests/test_intake_resume.py` (19).
+
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. Odłożone szkice są tylko w pamięci: restart JARVIS-a je usuwa. Przyjęcia wysłanego z nieznanym wynikiem nie da się wznowić w innej rozmowie; jeśli się nie zapisało, trzeba je podyktować od nowa.
+
+## Niewydane — przyjęcie auta w rozmowie głosowej, CL-104 (2026-12-29)
+
+- Nowe narzędzie `przyjecie_auta`: model przekazuje dyktowane dane, zadaje pytania i czyta podsumowanie. Zapisać może tylko wyraźne „tak” właściciela na ostatnio odczytane pytanie. Kontrola „tak” z bramy jest teraz wspólna: „tak” dla bramy nie zapisze auta i odwrotnie.
+- Model nie dostaje dowodu ani identyfikatora pytania i nie ma argumentu, którym mógłby potwierdzić. Poprawka wysłana razem z „zapisz” jest najpierw czytana. Powtórzone „zapisz” podaje wynik i nie zapisuje drugi raz.
+- Narzędzie działa tylko w rozmowie na żywo w panelu, nie przez Siri ani telefon. **Bez sparowanej AutoLogiki model go nie widzi**, a parowania jeszcze nie ma, więc w programie nic się na razie nie zmienia.
+
+Wykonane kontrole: `pytest -q` **1510 PASS / 78 skip**, w tym `tests/test_intake_voice.py` (20) przez prawdziwy WebSocket JARVIS-a, z udawanym modelem i atrapą AutoLogiki.
+
+Ograniczenia: NOT_RUN z Gemini, mikrofonem i prawdziwym Bridge. JARVIS nie sprawdza, czy model przeczytał podsumowanie słowo w słowo.
+
+## Niewydane — przyjęcie auta do AutoLogiki krok po kroku, CL-104 (2026-12-29)
+
+- `jarvis/intake_flow.py` łączy szkic przyjęcia, klienta Bridge i podpisane potwierdzenie. Szuka auta i klienta w bazie, wybiera pierwsze wolne stanowisko, czyta podsumowanie i zapisuje dopiero po „tak” właściciela na to konkretne pytanie.
+- Kilku podobnych klientów, inne auto pod tą rejestracją albo auto przypisane do kogoś innego to pytanie do właściciela, nigdy domysł. Każda poprawka unieważnia wcześniejsze pytanie.
+- „Zapisano” wynika tylko z potwierdzenia AutoLogiki. Gdy wynik jest nieznany, następne przyjęcie czeka na wyjaśnienie, także w kolejnej rozmowie. Dziennik takich operacji nie zawiera danych klienta.
+- Brakuje jeszcze ustawień i parowania.
+
+Wykonane kontrole: `pytest -q` **1486 PASS / 78 skip**, w tym `tests/test_intake_flow.py` (41) na atrapie sprawdzającej każde żądanie i odpowiedź kontraktem.
+
+Ograniczenia: NOT_RUN z prawdziwym Bridge, bazą AutoLogiki i głosem. Po zmianie bazy AutoLogiki w trakcie nieznanego wyniku JARVIS blokuje kolejne przyjęcia, dopóki właściciel nie sprawdzi AutoLogiki.
+
+## Niewydane — jeden opis narzędzi głosowych, CL-102 (2026-12-28)
+
+- `jarvis/tool_catalog.py`: nazwa, argumenty, poziom ryzyka (odczyt, rozmowa, notatki, ruch w warsztacie), wymagane potwierdzenie, tryb cichy i dostępność w Siri są zapisane raz. Wcześniej te same listy były w czterech miejscach.
+- Argumenty od modelu są sprawdzane przed wykonaniem. Polecenie zmieniające coś z nieznanym argumentem („wyłącz grzanie w biurze”) jest odrzucane, a nie wykonywane częściowo. Zatrzymania bramy zbędny argument nie blokuje.
+- Błąd w opisie narzędzia albo brak jego obsługi zatrzymuje program lub rozmowę zamiast osłabiać zasadę.
+
+Wykonane kontrole: `pytest -q` **1292 PASS / 78 skip**; opis narzędzi dla modelu identyczny z poprzednim poza kolejnością jednej listy.
+
+Ograniczenia: NOT_RUN z prawdziwym modelem Google. Zapisu do AutoLogiki tu nie ma; dojdzie po GPT-104 razem z dowodem właściciela.
+
+## Niewydane — brama: potwierdzenie i „stop”, część CL-301 (2026-12-28)
+
+- **Model nie potwierdzi ruchu bramy sam.** Samo `potwierdzone=true` nie jest dowodem. Ruch wymaga otwartego pytania o tę samą akcję, zadanego w poprzedniej turze, i wyraźnego „tak” właściciela w transkrypcji. Cisza, hałas, niejasna mowa i „nie” w tym samym zdaniu oznaczają brak zgody; JARVIS pyta wtedy ponownie. Jedno „tak” to jeden ruch.
+- **„Stop” bez pytania i bez przerwy** działa tylko po zaznaczeniu w *Ustawienia → Brama* „Stop ma osobny sygnał, sprawdzony na bramie”. Różne adresy lub nazwy tego nie dowodzą. Domyślnie wyłączone. Zmiana urządzenia lub sygnałów kasuje zaznaczenie. „Tak”, które przerywa pytanie, liczy się także wtedy, gdy Gemini przyśle je w jednej wiadomości z przerwaniem. „Stop” na przycisku ruchu nigdy nie jest tak traktowany.
+- **„Stop” na bramie z jednym przyciskiem** (decyzja właściciela z 2026-12-28: naciśnięcie w trakcie ruchu zatrzymuje bramę). JARVIS od razu wysyła impuls, bez pytania i bez przerwy, ale tylko gdy sam uruchomił bramę z położenia krańcowego i minęło mniej niż 80% ustawionego „czasu ruchu”. W każdym innym przypadku odmawia i mówi dlaczego, bo ten sam impuls uruchomiłby stojącą bramę. Drugie „stop” nic nie wysyła. Po starcie JARVIS-a, błędzie sterownika i zmianie ustawień bramy pierwszy przejazd musi się skończyć, zanim „stop” zacznie działać, bo wcześniej nie wiadomo, skąd brama ruszyła.
+
+Wykonane kontrole: `pytest -q` **1264 PASS / 78 skip** (`tests/test_gate_confirmation.py`, 52), vitest, typecheck i build PASS.
+
+Ograniczenia: NOT_RUN z prawdziwą bramą i Gemini. Zgoda zależy od transkrypcji Gemini (do 1,5 s oczekiwania), więc w hałasie JARVIS może zapytać drugi raz. To nie jest rozpoznanie głosu właściciela. „Stop” czeka na polecenie właśnie wysyłane do sterownika (do limitu czasu sterownika, kilkanaście sekund). Do awaryjnego zatrzymania służy pilot lub przycisk. „Czas ruchu” trzeba ustawić na prawdziwy czas otwierania (domyślnie 15 s), bo za długi pozwoliłby uruchomić bramę, która już stanęła. JARVIS nie widzi, że ktoś zatrzymał ją pilotem.
+
+## Niewydane — klient AutoLogika Bridge, CL-103 (2026-12-28)
+
+- `jarvis/bridge.py`: klient API Bridge v1 według kontraktu GPT-103 (kopia zatwierdzonego OpenAPI: `docs/contracts/bridge-v1.openapi.json`, commit `06d6182`). Rozpoznanie właściwego warsztatu, wyszukiwanie klienta i auta, stanowiska, wolny termin, podgląd przyjęcia, zapis i sprawdzenie wyniku.
+- „Zapisane” wynika wyłącznie z odczytanego potwierdzenia zgodnego z operacją, treścią, warsztatem i stanem bazy. Po utraconej odpowiedzi klient pyta o wynik tej samej operacji i nie wysyła jej drugi raz; gdy nie da się go ustalić, zwraca „nie wiadomo”.
+- Podgląd jest odrzucany, jeśli skrót, plan albo tekst do odczytania różni się od podanych danych. Klucz urządzenia i dowód nie trafiają do błędów. Bez szyfrowania łączy się tylko z tym samym komputerem albo w trybie laboratoryjnym.
+- **Niepodłączone**: brak ustawień, parowania i narzędzia dla modelu. Dotychczasowe połączenie tylko do odczytu działa bez zmian.
+
+Wykonane kontrole: `pytest -q` **1275 PASS / 78 skip**, w tym `tests/test_bridge.py` (67): atrapa serwera sprawdza każde żądanie i odpowiedź schematem z kontraktu oraz podpis dowodu.
+
+Ograniczenia: NOT_RUN z prawdziwym Bridge (GPT-102/GPT-104 jeszcze nie istnieją). Atrapa nie sprawdza transakcji ani bazy AutoLogiki. Przypięcie certyfikatu przy parowaniu do zrobienia.
+
+## Niewydane — podpisane potwierdzenie właściciela, część CL-106 (2026-12-28)
+
+- `jarvis/owner_proof.py`: wystawianie i wzorcowe sprawdzanie dowodu potwierdzenia według kontraktu GPT-103 (Ed25519, ważność do 60 s, związany z operacją, treścią, warsztatem, sesją i turą). `docs/contracts/owner-proof-vectors.json`: syntetyczne przykłady dla strony AutoLogiki.
+- **Niepodłączone do rozmowy ani do AutoLogiki.** Model nie ma narzędzia ani parametru na dowód.
+
+- Dowód nie żyje dłużej niż podgląd, bo AutoLogika taki odrzuca.
+- Bez jawnej polityki serwera przyjmowany jest tylko kanał `panel`. Właściciel zgodził się 2026-12-28 na zapis przyjęcia po „tak” głosem, więc GPT-104 ma włączyć `voice` świadomie, dla przyjęcia.
+
+Wykonane kontrole: `tests/test_owner_proof.py` **37 PASS**, w tym zgodność podpisów z modułem `crypto` w Node. Pełny `pytest` uruchamia CI.
+
+Ograniczenia: dowód chroni przed modelem i skradzionym kluczem urządzenia, nie przed przejętym serwerem JARVIS. „Tak” głosem potwierdza wypowiedź, nie tożsamość. Brak jeszcze przechowywania klucza i parowania.
+
+## Niewydane — szkic przyjęcia auta, część CL-104 (2026-12-28)
+
+- `jarvis/intake_draft.py`: dane przyjęcia zbierane w kilku wypowiedziach (klient, telefon, auto, rejestracja lub VIN, przebieg, usterka, termin). Każde pole jest sprawdzane, a odrzucona poprawka kasuje starą wartość, bo właściciel właśnie uznał ją za błędną.
+- Każda poprawka zmienia odcisk szkicu, więc potwierdzenie starszej wersji nie zadziała. Niedokończony szkic przejmuje dokładnie jedna późniejsza rozmowa tego samego konta, przez 2 godziny; poprzednia nie może go już zmienić ani odłożyć drugi raz. Godzina, która przy zmianie czasu wypada dwa razy, jest odrzucana.
+- **Narzędzie nie jest jeszcze dostępne w rozmowie.** Zapis wymaga kontraktu Bridge 2.0 (GPT-103) i potwierdzeń (CL-106).
+
+Wykonane kontrole: `pytest -q` **1208 PASS / 78 skip** (nowe `tests/test_intake_draft.py`, 40). Panel bez zmian, nie testowany ponownie.
+
+Ograniczenia: szkice są tylko w pamięci, znikają po restarcie i same po 2 godzinach. Rozpoznawanie mowy, prawdziwy Gemini i AutoLogika: NOT_RUN.
+## Niewydane — alarmy ogrzewania na telefon, część CL-305 (2026-12-28)
+
+- **Powiadomienia na telefon** (`jarvis/push.py`): awaria palnika, brak kontaktu z palnikiem i niewykonany harmonogram. *Powiadomienia → Alarmy na telefon → Włącz na tym urządzeniu*, potem *Wyślij próbę*. Do 10 urządzeń właściciela.
+- Standard Web Push, bez konta i bez opłat. Treść jest szyfrowana dla konkretnego telefonu, a JARVIS łączy się tylko z sieciami powiadomień Apple, Google, Mozilla i Microsoft. Adres i klucze urządzenia nie wracają do panelu ani do dziennika.
+- Nieudane wysłanie jest ponawiane trzy razy, a rejestracja telefonu sprawdzana przed każdą próbą: usunięty telefon nie dostaje już nic, z wyjątkiem żądania będącego w drodze. Wypisane urządzenie znika z listy. Błąd powiadomień nie zatrzymuje monitora palnika.
+- `push-worker.js` tylko pokazuje powiadomienie i otwiera właściwy ekran. Nie przechowuje panelu offline.
+
+Wykonane kontrole: `pytest -q` **1201 PASS / 78 skip** (nowe `tests/test_push.py`; szyfrowanie zgodne z przykładem z RFC 8291), vitest **216 PASS**, typecheck i build PASS. Chrome 390 px: ekran bez błędów, `push-worker.js` się rejestruje.
+
+Po recenzji: usunięte urządzenie nie dostaje już żadnej nowej próby, adres telefonu nie trafia do logów, a włączanie działa też pod adresem `/control` bez ukośnika. Po próbie połączenia gałęzi: `push` ma w `main.py` osobny import, żeby gałąź łączyła się w kodzie bez konfliktu z CL-102 (bez zmiany działania).
+
+Ograniczenia: **NOT_RUN na prawdziwym telefonie i z prawdziwą siecią powiadomień.** Potrzebny adres https (np. Tailscale), a na iPhonie ikona JARVIS-a na ekranie początkowym. Gdy warsztat nie ma internetu albo Raspberry nie działa, alarm nie wyjdzie. Bezpieczeństwo palnika od powiadomień nie zależy.
+
+## Niewydane — audyt CL-101 i pamięć aktualnego zlecenia CL-105 (2026-12-28)
+
+- **CL-105 „to auto”** (`jarvis/active_order.py`): JARVIS pamięta zlecenie AutoLogiki, o którym mowa, w rozmowie na żywo, przez telefon i w Siri. Ustawia je jednoznaczne wyszukanie, otwarcie szczegółów albo „pracuję teraz przy…”. `szczegoly_zlecenia` działa bez numeru, nowe narzędzie `aktualne_zlecenie` (pokaż / ustaw / wyczyść).
+- Każda rozmowa ma własne wskazanie, więc dwa urządzenia sobie nie przeszkadzają. Nowa rozmowa przejmuje ostatnie zlecenie raz, na starcie, i oznacza je jako „z poprzedniej rozmowy”. Zapisany jest tylko numer, auto i rejestracja, na 4 godziny; stan jest zawsze czytany na nowo. Wskazanie znika po wydaniu auta, po zmianie połączenia z AutoLogiką (także w trakcie odpowiedzi) i gdy nowe auto nie zostało jednoznacznie znalezione albo odczytane. Odpowiedź AutoLogiki, która przyszła po zmianie połączenia, jest odrzucana, a numer zlecenia nigdy nie jest wysyłany do innego połączenia niż to, z którego pochodzi. Bez zmiany schematu bazy (19) i bez zapisów do AutoLogiki.
+- **Przerwane polecenie nie wykona się dwa razy** (`live_voice.Session`): użytkownicy Gemini Live zgłaszają, że `gemini-3.8-live` po przerwaniu potrafi zgubić wynik i wydać to samo polecenie z nowym numerem ([186229](https://discuss.ai.google.dev/t/186229), [196216](https://discuss.ai.google.dev/t/196216)). Przy bramie jednoprzyciskowej byłby to drugi impuls. Powtórka dostaje teraz jednorazowo pierwszy wynik, kolejna prośba wykonuje się normalnie. „Stop” i odczyt stanu nigdy nie są wstrzymywane.
+- **CL-101**: audyt `docs/audits/CL-101-JARVIS-2026-12-28.md` i `docs/PLAN-MIEDZYPROJEKTOWY.md`.
+
+Wykonane kontrole: `pytest -q` **1212 PASS / 78 skip** (nowe `tests/test_active_order.py`, 49, i `tests/test_live_interruption.py`, 27), zgodność pakietów PASS, `node --check jarvis/app.js` PASS, vitest PASS, typecheck i build PASS.
+
+Ograniczenia: NOT_RUN z prawdziwym kluczem Google, telefonem i prawdziwą AutoLogiką. Wersja programu bez zmian, wydanie wymaga zgody właściciela.
+
 ## 0.25.0 — Ogrzewanie: palnik warsztatu w JARVIS-ie (2026-12-01)
 
 - **Podział ról (decyzja właściciela)**: sterownik palnika (ESP32) zostaje automatem palnikowym — rozruch, czujnik płomienia, limity, regulacja, sprzętowa pętla STB i presostatu, kasowanie awarii tylko na jego panelu; bez JARVIS-a pracuje według ostatniej nastawy. JARVIS na Raspberry Pi jest jego panelem, harmonogramem, pamięcią i głosem. Pomysł „ESP tylko przełącza przekaźniki na polecenie z Raspberry” odrzucony: zawieszenie Linuksa albo przerwa Wi-Fi przy zaniku płomienia nie może trzymać otwartego oleju. **Firmware palnika bez zmian** — JARVIS używa jego API: `GET /api/state` i `POST /api/heat` (token Bearer, 5–28 °C, dojście w minutach).

@@ -1,0 +1,2494 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AutoLogika Bridge — first intake milestone",
+    "version": "1.0-draft",
+    "description": "Proposal GPT-103; laboratory only; not an implemented service. Pair with contract-v1.md. All examples synthetic; example digest calculated from the canonical plan."
+  },
+  "servers": [
+    {
+      "url": "/bridge/v1"
+    }
+  ],
+  "paths": {
+    "/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "summary": "Detect provider, generation, enabled scopes",
+        "x-required-scopes": [],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capability"
+                },
+                "example": {
+                  "contract_version": "1.0-draft",
+                  "provider_id": "provider_demo",
+                  "workshop_id": "workshop_demo",
+                  "generation": "gen_demo",
+                  "mode": "LAB",
+                  "capabilities": [
+                    "customers:read",
+                    "vehicles:read",
+                    "calendar:read",
+                    "intake:commit",
+                    "operations:read"
+                  ],
+                  "timezone": "Europe/Warsaw",
+                  "default_diagnostic_minutes": 60
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/search": {
+      "post": {
+        "operationId": "searchCustomers",
+        "summary": "Read-only bounded search",
+        "x-required-scopes": [
+          "customers:read"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSearchResult"
+                },
+                "example": {
+                  "matches": [
+                    {
+                      "ref": "customer_demo_1",
+                      "version": 2,
+                      "name": "Klient testowy",
+                      "phone_hint": "***000"
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerSearch"
+              },
+              "example": {
+                "field": "phone",
+                "query": "000000000"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vehicles/search": {
+      "post": {
+        "operationId": "searchVehicles",
+        "summary": "Read-only bounded search",
+        "x-required-scopes": [
+          "vehicles:read"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VehicleSearchResult"
+                },
+                "example": {
+                  "matches": [
+                    {
+                      "ref": "vehicle_demo_1",
+                      "version": 3,
+                      "make": "Demo",
+                      "plate": "TEST1",
+                      "customer_ref": "customer_demo_1"
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VehicleSearch"
+              },
+              "example": {
+                "field": "plate",
+                "query": "TEST1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/calendar/resources": {
+      "get": {
+        "operationId": "listCalendarResources",
+        "summary": "Read existing active resources only",
+        "x-required-scopes": [
+          "calendar:read"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcesResult"
+                },
+                "example": {
+                  "resources": [
+                    {
+                      "ref": "bay_demo_1",
+                      "label": "Stanowisko testowe",
+                      "type": "BAY"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ]
+      }
+    },
+    "/calendar/check": {
+      "post": {
+        "operationId": "checkCalendarSlot",
+        "summary": "Read-only slot evaluation, never a reservation",
+        "x-required-scopes": [
+          "calendar:read"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotResult"
+                },
+                "example": {
+                  "available": true,
+                  "conflicts": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Slot"
+              },
+              "example": {
+                "start_at": "2027-01-05T08:00:00+01:00",
+                "end_at": "2027-01-05T09:00:00+01:00",
+                "bay_ref": "bay_demo_1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/intake/preview": {
+      "post": {
+        "operationId": "previewIntake",
+        "summary": "Validate and propose normalized intake plan, no workshop writes",
+        "x-required-scopes": [
+          "customers:read",
+          "vehicles:read",
+          "calendar:read",
+          "intake:commit"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                },
+                "example": {
+                  "operation_id": "33333333-3333-4333-8333-333333333333",
+                  "plan_sha256": "0bbcb3c8d9a3ad5b38cf0e7252f1c275f5705adf615acaa0758cf0335bf27938",
+                  "expires_at": "2027-01-04T10:05:00Z",
+                  "plan": {
+                    "customer": {
+                      "mode": "existing",
+                      "ref": "customer_demo_1",
+                      "version": 2
+                    },
+                    "vehicle": {
+                      "mode": "existing",
+                      "ref": "vehicle_demo_1",
+                      "version": 3
+                    },
+                    "order": {
+                      "title": "Diagnostyka",
+                      "complaint": "Syntetyczny brak mocy",
+                      "priority": "NORMALNY"
+                    },
+                    "diagnostic_slot": {
+                      "start_at": "2027-01-05T08:00:00+01:00",
+                      "end_at": "2027-01-05T09:00:00+01:00",
+                      "bay_ref": "bay_demo_1"
+                    }
+                  },
+                  "display": {
+                    "customer": "Klient testowy",
+                    "vehicle": "Demo",
+                    "plate": "TEST1",
+                    "complaint": "Syntetyczny brak mocy",
+                    "start_at": "2027-01-05T08:00:00+01:00",
+                    "end_at": "2027-01-05T09:00:00+01:00",
+                    "bay": "Stanowisko testowe"
+                  },
+                  "confirmation_level": "OWNER_EXPLICIT",
+                  "summary": "Diagnostyka pojazdu demo, 5 stycznia godz. 08:00–09:00.",
+                  "generation": "gen_demo",
+                  "policy_revision": "policy_demo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakePlan"
+              },
+              "example": {
+                "customer": {
+                  "mode": "existing",
+                  "ref": "customer_demo_1",
+                  "version": 2
+                },
+                "vehicle": {
+                  "mode": "existing",
+                  "ref": "vehicle_demo_1",
+                  "version": 3
+                },
+                "order": {
+                  "title": "Diagnostyka",
+                  "complaint": "Syntetyczny brak mocy",
+                  "priority": "NORMALNY"
+                },
+                "diagnostic_slot": {
+                  "start_at": "2027-01-05T08:00:00+01:00",
+                  "end_at": "2027-01-05T09:00:00+01:00",
+                  "bay_ref": "bay_demo_1"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/intake/commit": {
+      "post": {
+        "operationId": "commitIntake",
+        "summary": "Atomic confirmed intake and diagnostic appointment",
+        "x-required-scopes": [
+          "customers:read",
+          "vehicles:read",
+          "calendar:read",
+          "intake:commit"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay of identical committed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "operation_id": "33333333-3333-4333-8333-333333333333",
+                  "replayed": true,
+                  "plan_sha256": "0bbcb3c8d9a3ad5b38cf0e7252f1c275f5705adf615acaa0758cf0335bf27938",
+                  "committed_at": "2027-01-04T10:02:00Z",
+                  "provider_id": "provider_demo",
+                  "workshop_id": "workshop_demo",
+                  "generation": "gen_demo",
+                  "customer": {
+                    "ref": "customer_demo_1",
+                    "name": "Klient testowy"
+                  },
+                  "vehicle": {
+                    "ref": "vehicle_demo_1",
+                    "make": "Demo",
+                    "plate": "TEST1"
+                  },
+                  "order": {
+                    "ref": "order_demo_1",
+                    "order_number": 42,
+                    "title": "Diagnostyka",
+                    "complaint": "Syntetyczny brak mocy",
+                    "status": "PRZYJETE"
+                  },
+                  "appointment": {
+                    "ref": "appointment_demo_1",
+                    "start_at": "2027-01-05T07:00:00Z",
+                    "end_at": "2027-01-05T08:00:00Z",
+                    "bay_ref": "bay_demo_1",
+                    "status": "PLAN"
+                  },
+                  "cloud_sync": "PENDING"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "operation_id": "33333333-3333-4333-8333-333333333333",
+                  "replayed": false,
+                  "plan_sha256": "0bbcb3c8d9a3ad5b38cf0e7252f1c275f5705adf615acaa0758cf0335bf27938",
+                  "committed_at": "2027-01-04T10:02:00Z",
+                  "provider_id": "provider_demo",
+                  "workshop_id": "workshop_demo",
+                  "generation": "gen_demo",
+                  "customer": {
+                    "ref": "customer_demo_1",
+                    "name": "Klient testowy"
+                  },
+                  "vehicle": {
+                    "ref": "vehicle_demo_1",
+                    "make": "Demo",
+                    "plate": "TEST1"
+                  },
+                  "order": {
+                    "ref": "order_demo_1",
+                    "order_number": 42,
+                    "title": "Diagnostyka",
+                    "complaint": "Syntetyczny brak mocy",
+                    "status": "PRZYJETE"
+                  },
+                  "appointment": {
+                    "ref": "appointment_demo_1",
+                    "start_at": "2027-01-05T07:00:00Z",
+                    "end_at": "2027-01-05T08:00:00Z",
+                    "bay_ref": "bay_demo_1",
+                    "status": "PLAN"
+                  },
+                  "cloud_sync": "PENDING"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation or invalid confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "CONFIRMATION_INVALID",
+                  "message": "Business validation or invalid confirmation",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Outcome unknown; GET status first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "Outcome unknown; GET status first",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "X-Bridge-Confirmation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 2048
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitInput"
+              },
+              "example": {
+                "operation_id": "33333333-3333-4333-8333-333333333333",
+                "plan_sha256": "0bbcb3c8d9a3ad5b38cf0e7252f1c275f5705adf615acaa0758cf0335bf27938"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/{operation_id}": {
+      "get": {
+        "operationId": "getOperation",
+        "summary": "Read immutable own commit receipt by original key",
+        "x-required-scopes": [
+          "operations:read"
+        ],
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                },
+                "example": {
+                  "state": "COMMITTED",
+                  "receipt": {
+                    "operation_id": "33333333-3333-4333-8333-333333333333",
+                    "replayed": false,
+                    "plan_sha256": "0bbcb3c8d9a3ad5b38cf0e7252f1c275f5705adf615acaa0758cf0335bf27938",
+                    "committed_at": "2027-01-04T10:02:00Z",
+                    "provider_id": "provider_demo",
+                    "workshop_id": "workshop_demo",
+                    "generation": "gen_demo",
+                    "customer": {
+                      "ref": "customer_demo_1",
+                      "name": "Klient testowy"
+                    },
+                    "vehicle": {
+                      "ref": "vehicle_demo_1",
+                      "make": "Demo",
+                      "plate": "TEST1"
+                    },
+                    "order": {
+                      "ref": "order_demo_1",
+                      "order_number": 42,
+                      "title": "Diagnostyka",
+                      "complaint": "Syntetyczny brak mocy",
+                      "status": "PRZYJETE"
+                    },
+                    "appointment": {
+                      "ref": "appointment_demo_1",
+                      "start_at": "2027-01-05T07:00:00Z",
+                      "end_at": "2027-01-05T08:00:00Z",
+                      "bay_ref": "bay_demo_1",
+                      "status": "PLAN"
+                    },
+                    "cloud_sync": "PENDING"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "INVALID_INPUT",
+                  "message": "Invalid input",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Not authenticated",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "FORBIDDEN",
+                  "message": "Scope denied",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No current receipt; uncertain outcome, do not create a new key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "OPERATION_UNKNOWN",
+                  "message": "No current receipt; uncertain outcome, do not create a new key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, stale preview, generation change, or mismatched idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "GENERATION_CHANGED",
+                  "message": "Conflict, stale preview, generation change, or mismatched idempotency key",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Rate limit",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Disabled, recovery gate, or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "UNAVAILABLE",
+                  "message": "Disabled, recovery gate, or unavailable",
+                  "request_id": "33333333-3333-4333-8333-333333333333",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Bridge-Generation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "deviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Scoped revocable device credential, not model input or legacy PIN."
+      }
+    },
+    "schemas": {
+      "CustomerExisting": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "existing"
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "mode",
+          "ref",
+          "version"
+        ]
+      },
+      "CustomerNew": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "new"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "phone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 254,
+            "format": "email"
+          }
+        },
+        "required": [
+          "mode",
+          "name"
+        ]
+      },
+      "VehicleExisting": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "existing"
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "mode",
+          "ref",
+          "version"
+        ]
+      },
+      "VehicleNew": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "new"
+          },
+          "make": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "plate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "vin": {
+            "type": "string",
+            "pattern": "^[A-HJ-NPR-Z0-9]{17}$"
+          }
+        },
+        "required": [
+          "mode",
+          "make"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "plate"
+            ]
+          },
+          {
+            "required": [
+              "vin"
+            ]
+          }
+        ]
+      },
+      "CustomerCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "phone_hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          }
+        },
+        "required": [
+          "ref",
+          "version",
+          "name"
+        ]
+      },
+      "VehicleCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "make": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "plate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "vin_hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8
+          },
+          "customer_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "ref",
+          "version",
+          "make",
+          "customer_ref"
+        ]
+      },
+      "CustomerSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "phone"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "field",
+          "query"
+        ]
+      },
+      "VehicleSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "plate",
+              "vin",
+              "customer_ref"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "field",
+          "query"
+        ]
+      },
+      "Resource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "BAY",
+              "LIFT",
+              "MECHANIC"
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "label",
+          "type"
+        ]
+      },
+      "Slot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "bay_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "resource_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 8,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "start_at",
+          "end_at",
+          "bay_ref"
+        ]
+      },
+      "OrderInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "complaint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "intake_notes": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "NORMALNY",
+              "PILNY"
+            ]
+          },
+          "mileage": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000000
+          }
+        },
+        "required": [
+          "title",
+          "complaint",
+          "priority"
+        ]
+      },
+      "IntakePlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CustomerExisting"
+              },
+              {
+                "$ref": "#/components/schemas/CustomerNew"
+              }
+            ]
+          },
+          "vehicle": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VehicleExisting"
+              },
+              {
+                "$ref": "#/components/schemas/VehicleNew"
+              }
+            ]
+          },
+          "order": {
+            "$ref": "#/components/schemas/OrderInput"
+          },
+          "diagnostic_slot": {
+            "$ref": "#/components/schemas/Slot"
+          }
+        },
+        "required": [
+          "customer",
+          "vehicle",
+          "order",
+          "diagnostic_slot"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "customer": {
+                  "properties": {
+                    "mode": {
+                      "const": "new"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "vehicle": {
+                  "properties": {
+                    "mode": {
+                      "const": "new"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Capability": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {
+            "const": "1.0-draft"
+          },
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "workshop_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "LAB",
+              "READ_ONLY"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "customers:read",
+                "vehicles:read",
+                "calendar:read",
+                "intake:commit",
+                "operations:read"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 10
+          },
+          "timezone": {
+            "const": "Europe/Warsaw"
+          },
+          "default_diagnostic_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 480
+          }
+        },
+        "required": [
+          "contract_version",
+          "provider_id",
+          "workshop_id",
+          "generation",
+          "mode",
+          "capabilities",
+          "timezone",
+          "default_diagnostic_minutes"
+        ]
+      },
+      "CustomerSearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerCandidate"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "matches",
+          "truncated"
+        ]
+      },
+      "VehicleSearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehicleCandidate"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "matches",
+          "truncated"
+        ]
+      },
+      "ResourcesResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            },
+            "minItems": 0,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "resources"
+        ]
+      },
+      "SlotResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "OCCUPIED",
+                    "UNAVAILABLE",
+                    "OUTSIDE_CALENDAR"
+                  ]
+                },
+                "resource_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                }
+              },
+              "required": [
+                "code",
+                "resource_ref"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 30
+          }
+        },
+        "required": [
+          "available",
+          "conflicts"
+        ]
+      },
+      "Display": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "vehicle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "plate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "vin_hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8
+          },
+          "complaint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "bay": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mileage_warning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "customer",
+          "vehicle",
+          "complaint",
+          "start_at",
+          "end_at",
+          "bay"
+        ]
+      },
+      "Preview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/IntakePlan"
+          },
+          "display": {
+            "$ref": "#/components/schemas/Display"
+          },
+          "confirmation_level": {
+            "const": "OWNER_EXPLICIT"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 3000
+          },
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "policy_revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "operation_id",
+          "plan_sha256",
+          "expires_at",
+          "plan",
+          "display",
+          "confirmation_level",
+          "summary",
+          "generation",
+          "policy_revision"
+        ]
+      },
+      "CommitInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "operation_id",
+          "plan_sha256"
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "plan_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "committed_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "workshop_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "customer": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "ref",
+              "name"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "make": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "plate": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "ref",
+              "make"
+            ]
+          },
+          "order": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "order_number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              },
+              "complaint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "status": {
+                "const": "PRZYJETE"
+              }
+            },
+            "required": [
+              "ref",
+              "order_number",
+              "title",
+              "complaint",
+              "status"
+            ]
+          },
+          "appointment": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "start_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+              },
+              "end_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+              },
+              "bay_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "status": {
+                "const": "PLAN"
+              }
+            },
+            "required": [
+              "ref",
+              "start_at",
+              "end_at",
+              "bay_ref",
+              "status"
+            ]
+          },
+          "cloud_sync": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "NOT_CONFIGURED"
+            ]
+          }
+        },
+        "required": [
+          "operation_id",
+          "replayed",
+          "plan_sha256",
+          "committed_at",
+          "provider_id",
+          "workshop_id",
+          "generation",
+          "customer",
+          "vehicle",
+          "order",
+          "appointment",
+          "cloud_sync"
+        ]
+      },
+      "Operation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "COMMITTED"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/Receipt"
+              }
+            },
+            "required": [
+              "state",
+              "receipt"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "PREVIEWED"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "preview": {
+                "$ref": "#/components/schemas/Preview"
+              }
+            },
+            "required": [
+              "state",
+              "operation_id",
+              "preview"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "EXPIRED"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "state",
+              "operation_id"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_INPUT",
+              "UNAUTHENTICATED",
+              "FORBIDDEN",
+              "RATE_LIMITED",
+              "NOT_FOUND",
+              "AMBIGUOUS_MATCH",
+              "DUPLICATE_RECENT",
+              "IDENTITY_CONFLICT",
+              "ACTIVE_ORDER_EXISTS",
+              "SLOT_CONFLICT",
+              "STALE_PREVIEW",
+              "GENERATION_CHANGED",
+              "CONFIRMATION_REQUIRED",
+              "CONFIRMATION_INVALID",
+              "IDEMPOTENCY_CONFLICT",
+              "OPERATION_UNKNOWN",
+              "BRIDGE_DISABLED",
+              "RECOVERY_REQUIRED",
+              "UNAVAILABLE",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "customer_candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerCandidate"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "vehicle_candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehicleCandidate"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "existing_order": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "order_number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "ref",
+              "order_number",
+              "label"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id",
+          "retryable"
+        ]
+      }
+    }
+  }
+}

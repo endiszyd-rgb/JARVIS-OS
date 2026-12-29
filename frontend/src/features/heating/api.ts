@@ -13,6 +13,7 @@ export interface HeatingOverview {
   alarms: HeatingEvent[]; summary: string; events: HeatingEvent[]; limits: { min: number; max: number }
   next_schedule: { day: string; time: string; on: boolean; target: number | null } | null
   schedule: { enabled: boolean; entries: ScheduleEntry[] }
+  timer: { until: number; after_target: number | null } | null; paused_until: number | null
 }
 export interface HistoryPoint { ts: number; room: number | null; setpoint: number | null; target: number | null; power: number | null; state: number }
 
@@ -20,8 +21,10 @@ export const readHeating = (credential: string, signal: AbortSignal, refresh = f
   apiRequest('/api/v1/heating' + (refresh ? '?refresh=true' : ''), signal, credential) as Promise<HeatingOverview>
 export const readHistory = (credential: string, signal: AbortSignal, hours = 24) =>
   apiRequest('/api/v1/heating/history?hours=' + hours, signal, credential) as Promise<{ points: HistoryPoint[] }>
-export const sendHeat = (credential: string, signal: AbortSignal, body: { on: boolean; target?: number; ramp?: number }) =>
+export const sendHeat = (credential: string, signal: AbortSignal, body: { on: boolean; target?: number; ramp?: number; minutes?: number }) =>
   apiRequest('/api/v1/heating/heat', signal, credential, { method: 'POST', body, timeoutMs: 15000 }) as Promise<{ message: string }>
+export const pauseSchedule = (credential: string, signal: AbortSignal, resumeOn: string | null) =>
+  apiRequest('/api/v1/heating/pause', signal, credential, { method: 'PUT', body: { resume_on: resumeOn } }) as Promise<{ message: string }>
 export const acknowledgeAlarms = (credential: string, signal: AbortSignal) =>
   apiRequest('/api/v1/heating/alarms/ack', signal, credential, { method: 'POST', body: {} })
 

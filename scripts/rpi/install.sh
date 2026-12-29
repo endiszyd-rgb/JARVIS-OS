@@ -40,10 +40,19 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "Uruchom przez sudo: sudo $0 $*"
 
+# Every copy must count as newer than the ones before it, also when the clock went back after a power cut: nightly rotation
+# and the repair before start (jarvis/db_check.py) go by this time. The same rule is in install.sh, backup.sh and db_check.stamp.
+stamp_newest() {
+  local newest
+  newest=$(find "$(dirname "$1")" -maxdepth 1 -name '*.sqlite3' ! -name 'uszkodzona-*' ! -samefile "$1" -printf '%T@\n' | cut -d. -f1 | sort -n | tail -1)
+  if [ -n "$newest" ] && [ "$(stat -c %Y "$1")" -le "$newest" ]; then touch -d "@$((newest + 1))" "$1"; fi
+}
+
 backup_db() {   # backup_db <prefix> — consistent single-file copy of the live DB, readable only by jarvis
   local target="$DATA/backups/$1-$(date +%Y%m%d-%H%M%S).sqlite3"
   (umask 077; sqlite3 "$DATA/jarvis.db" ".backup '$target'" && sqlite3 "$target" 'PRAGMA journal_mode=DELETE;' >/dev/null) || die "Nie udało się zrobić kopii bazy"
   chown "$SERVICE_USER":"$SERVICE_USER" "$target"
+  stamp_newest "$target"
   echo "$target"
 }
 
@@ -60,6 +69,10 @@ restart() {
     systemctl daemon-reload
     systemctl enable --now jarvis-backup.timer >/dev/null
     systemctl enable jarvis.service >/dev/null
+    if [ -f /etc/systemd/system/jarvis-usb.path ]; then
+      systemctl enable --now jarvis-usb.path >/dev/null
+      systemctl start --no-block jarvis-usb.service   # list the connected USB sticks for the panel
+    fi
     systemctl restart jarvis.service
   fi
 }
@@ -99,6 +112,18 @@ if ! { command -v ffmpeg && command -v sqlite3 && command -v curl; } >/dev/null 
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg sqlite3 curl ca-certificates >/dev/null
 fi
 for tool in curl sqlite3 ffmpeg; do command -v $tool >/dev/null || die "Brak programu $tool"; done
+
+# A new memory card and the USB stick with copies in the port: bring everything back without asking for any file.
+if [ ! -f "$DATA/jarvis.db" ] && [ -z "$IMPORT_DB$IMPORT_ENV" ] && command -v lsblk >/dev/null; then
+  USB_COPY=$(mktemp -d); trap 'rm -rf "$USB_COPY"' EXIT
+  if found=$("$PKG/python/bin/python3" -I -B "$PKG/app/jarvis/usb_backup.py" restore "$USB_COPY"); then
+    say "Na pendrivie jest kopia JARVIS-a ($found) — odtwarzam z niej bazę i ustawienia"
+    IMPORT_DB="$USB_COPY/jarvis.db"
+    [ ! -f "$USB_COPY/jarvis.env" ] || IMPORT_ENV="$USB_COPY/jarvis.env"
+  elif [ $? -ne 3 ]; then
+    die "${found:-Nie udało się sprawdzić pamięci USB.} Aby zacząć od pustej bazy, wyjmij pendrive i uruchom instalator jeszcze raz."
+  fi
+fi
 
 if [ -n "$IMPORT_ENV" ]; then
   [ -f "$IMPORT_ENV" ] || die "Nie ma pliku $IMPORT_ENV"
@@ -154,7 +179,7 @@ if [ -n "$IMPORT_ENV" ]; then
   keep=$(mktemp)
   grep -E '^(JARVIS_DB|JARVIS_PORT|JARVIS_REMOTE_ACCESS|JARVIS_GO2RTC_BIN|JARVIS_FFMPEG_BIN|JARVIS_WAKE_MODELS)=' "$ETC/jarvis.env" > "$keep"
   { echo "# JARVIS OS na Raspberry Pi — zmiany wymagają: sudo systemctl restart jarvis"
-    echo "# przeniesione z komputera ($(basename "$IMPORT_ENV"), $(date +%F))"
+    echo "# przeniesione ($(basename "$IMPORT_ENV"), $(date +%F))"
     tr -d '\r' < "$IMPORT_ENV" | sed '1s/^\xEF\xBB\xBF//' | grep -E '^[A-Z][A-Z0-9_]*=' | grep -Ev '^(JARVIS_DB|JARVIS_PORT|JARVIS_REMOTE_ACCESS|JARVIS_GO2RTC_BIN|JARVIS_FFMPEG_BIN|JARVIS_WAKE_MODELS|JARVIS_LOCAL_HOSTS)='
     echo "# zarządzane przez install.sh"
     cat "$keep"; } > "$ETC/jarvis.env.new"
@@ -162,7 +187,7 @@ if [ -n "$IMPORT_ENV" ]; then
   [ -f "$ETC/jarvis.env" ] && cp -p "$ETC/jarvis.env" "$ETC/jarvis.env.before-import"
   chown root:"$SERVICE_USER" "$ETC/jarvis.env.new"; chmod 640 "$ETC/jarvis.env.new"; mv -f "$ETC/jarvis.env.new" "$ETC/jarvis.env"
   unset FIRST_KEY
-  say "Ustawienia z komputera przeniesione (klucz właściciela taki jak na komputerze; poprzednie: $ETC/jarvis.env.before-import)"
+  say "Ustawienia przeniesione (klucz właściciela bez zmian; poprzednie: $ETC/jarvis.env.before-import)"
 fi
 
 if [ -n "$IMPORT_DB" ]; then
@@ -172,7 +197,12 @@ if [ -n "$IMPORT_DB" ]; then
   fi
   rm -f "$DATA/jarvis.db-wal" "$DATA/jarvis.db-shm"
   install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$DATA/jarvis.db"
-  say "Baza z komputera przeniesiona (JARVIS dostosuje ją do swojej wersji przy starcie, z kopią zapasową)."
+  # a copy of the new data right away: without it a damaged file before the first night would bring back the old ones
+  imported="$DATA/backups/imported-$(date +%Y%m%d-%H%M%S).sqlite3"
+  install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$IMPORT_DB" "$imported"
+  stamp_newest "$imported"
+  if [ -f "${USB_COPY:-}/usb-approved" ]; then install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$USB_COPY/usb-approved" "$DATA/usb-approved"; fi
+  say "Baza przeniesiona (JARVIS dostosuje ją do swojej wersji przy starcie, z kopią zapasową)."
 fi
 
 if [ -z "$IMPORT_DB" ] && [ -f "$DATA/jarvis.db" ] && [ -L "$PREFIX/current" ]; then
@@ -184,11 +214,13 @@ ln -sfn "$release" "$PREFIX/current.new" && mv -Tf "$PREFIX/current.new" "$PREFI
 
 if [ "$SYSTEMD" -eq 1 ]; then
   say "Usługi systemd (start przy włączeniu, restart po awarii, kopia bazy co noc)"
-  for unit in jarvis.service jarvis-backup.service jarvis-backup.timer; do
+  for unit in jarvis.service jarvis-backup.service jarvis-backup.timer jarvis-usb.service jarvis-usb.path; do
     sed -e "s#@PREFIX@#$PREFIX#g" -e "s#@DATA@#$DATA#g" -e "s#@ETC@#$ETC#g" -e "s#@PORT@#$PORT#g" \
       "$release/app/scripts/rpi/$unit" > "/etc/systemd/system/$unit"
   done
   install -m 755 "$release/app/scripts/rpi/backup.sh" "$PREFIX/backup.sh"
+  install -m 644 "$release/app/scripts/rpi/99-jarvis-usb.rules" /etc/udev/rules.d/99-jarvis-usb.rules
+  udevadm control --reload 2>/dev/null || true
   restart
   if wait_ready; then say "JARVIS działa: $(curl -fsS "http://127.0.0.1:$PORT/health")"
   else die "JARVIS nie wstał — zobacz: journalctl -u jarvis -n 50   (powrót: sudo $0 --rollback)"; fi

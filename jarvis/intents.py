@@ -38,6 +38,20 @@ def normalize(text: str) -> str:
     return re.sub(r'[^a-z0-9 ]+', ' ', folded).strip()
 
 
+ANSWER_YES = ('tak', 'no tak', 'potwierdzam', 'potwierdz', 'zrob to', 'dawaj', 'jasne', 'oczywiscie', 'ok', 'okej', 'zgoda', 'wykonaj', 'pewnie')
+ANSWER_NO = {'nie', 'anuluj', 'odwolaj', 'odwoluje', 'rezygnuje', 'stop', 'stoj', 'zostaw', 'czekaj', 'poczekaj', 'zatrzymaj', 'przestan'}
+
+
+def answer(utterance: str) -> bool | None:
+    """One spoken reply to a yes/no question: False as soon as a refusal is heard anywhere, True only when it starts
+    with a clear yes ("tak, dawaj"), None for anything else, including a repeated command."""
+    text, _ = strip_wake(normalize(utterance))
+    text = re.sub(r'\s+', ' ', text)
+    if ANSWER_NO & set(text.split()):
+        return False
+    return True if any(text == yes or text.startswith(yes + ' ') for yes in ANSWER_YES) else None
+
+
 def strip_wake(text: str) -> tuple[str, bool]:
     for word in WAKE_WORDS:
         pattern = r'^(?:hej |hey |ok |okej |sluchaj )?' + re.escape(normalize(word)) + r'\b[ ,]*'

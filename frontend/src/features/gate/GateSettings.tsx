@@ -142,6 +142,9 @@ export function GateSettings({ credential, onUnauthorized }: Props) {
     {draft.driver !== 'disabled' && <label className="gate-check" htmlFor="gate-pulse"><input id="gate-pulse" type="checkbox" checked={draft.pulse} disabled={busy} onChange={event => set({ pulse: event.target.checked })} />
       Jeden przycisk „Brama” (jak pilot)
       <HelpTip topic="Jeden przycisk Brama" text="Dla sterowników, w których jeden sygnał po kolei otwiera, zatrzymuje i zamyka bramę (np. Setti). Zamiast Otwórz/Zamknij/Stop będzie jeden przycisk „Brama”, a komenda głosowa to „Jarvis, brama”." /></label>}
+    {draft.driver !== 'disabled' && draft.driver !== 'simulator' && <label className="gate-check" htmlFor="gate-stop-verified"><input id="gate-stop-verified" type="checkbox" checked={draft.stop_verified ?? false} disabled={busy} onChange={event => set({ stop_verified: event.target.checked })} />
+      „Stop” ma osobny sygnał, sprawdzony na bramie
+      <HelpTip topic="Osobny sygnał Stop" text="Zaznacz dopiero po próbie: przy stojącej bramie „Stop” nie może jej ruszyć, a w trakcie ruchu ma ją zatrzymać. Wtedy „Stop” działa bez pytania i bez przerwy po poprzednim poleceniu. Po zmianie urządzenia albo sygnałów zaznaczenie znika i próbę trzeba powtórzyć." /></label>}
 
     {draft.driver === 'tuya_local' && local && <fieldset className="gate-fieldset"><legend>Setti / Tuya w sieci warsztatu</legend>
       <p className="workshop-caption">JARVIS łączy się ze sterownikiem bezpośrednio przez Wi‑Fi — działa bez internetu i bez abonamentu Tuya. Chmura jest potrzebna tylko raz, do pobrania klucza.</p>

@@ -94,6 +94,28 @@ Na komputerze w warsztacie: Chrome → adres panelu → menu → *Zainstaluj apl
 | Kopie bazy | `/var/lib/jarvis/backups` — nocne (14), przed aktualizacją, przed importem, przed migracją |
 | Przywrócenie kopii | `sudo systemctl stop jarvis && sudo cp <kopia> /var/lib/jarvis/jarvis.db && sudo chown jarvis: /var/lib/jarvis/jarvis.db && sudo systemctl start jarvis` |
 
+## Gdy coś pójdzie nie tak
+
+| Sytuacja | Co robi JARVIS |
+|---|---|
+| Zanik prądu | Wstaje sam. Harmonogram ogrzewania czeka na zegar z sieci. |
+| Uszkodzona baza | Przywraca najnowszą dobrą kopię i wysyła powiadomienie. Uszkodzony plik: `/var/lib/jarvis/backups/uszkodzona-…` |
+| Program się zawiesił | systemd uruchamia go ponownie po 3 minutach |
+| Stan Raspberry | Panel → System → Komputer JARVIS-a |
+
+## Kopia na pendrivie
+
+Nocne kopie są na tej samej karcie co baza, więc awaria karty zniszczy wszystko naraz. Dlatego podłącz do Raspberry pendrive i zostaw go tam na stałe.
+
+1. Podłącz dowolny pendrive (FAT32, exFAT albo ext4). Plików, które już na nim są, JARVIS nie rusza.
+2. Panel → System → Komputer JARVIS-a → **Zapisuj kopie na: …**
+
+Dalej JARVIS robi to sam: co noc i po każdym podłączeniu tego pendrive'a. Kopie są w folderze `JARVIS-kopie`, zostaje 14 ostatnich.
+
+**Po awarii karty:** wgraj system na nową kartę, włóż ten sam pendrive i uruchom `sudo ./install.sh`. Instalator sam odtworzy bazę, ustawienia i klucz właściciela. Tailscale trzeba włączyć od nowa (punkt 3).
+
+Kopia nie jest szyfrowana i zawiera klucze JARVIS-a. Trzymaj ten pendrive tak jak klucze do warsztatu.
+
 ## Ograniczenia (0.24.0)
 
 - **Czuwanie na „Jarvis”** nie działa na Raspberry Pi 3B+ (rozpoznawanie mowy zajmuje ok. 300 MB pamięci i jest za wolne na tym procesorze) — w warsztacie rozmowa z przycisku albo przez telefon/Siri. Komputer jako „ucho” Raspberry (czuwanie na PC, rozmowa i pamięć na Raspberry) to następny krok.

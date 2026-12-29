@@ -26,7 +26,7 @@
 .heating-stepper { display: flex; align-items: center; gap: 10px; }
 .heating-stepper output { min-width: 96px; text-align: center; font-size: 22px; color: var(--text); }
 .heating-ramp { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-.heating-ramp select, .heating-entry select, .heating-entry input { min-height: 42px; padding: 8px 10px; border: 1px solid #344153; border-radius: 8px; background: #0f1620; color: var(--text); font-size: 14px; }
+.heating-ramp select, .heating-ramp input, .heating-entry select, .heating-entry input { min-height: 42px; padding: 8px 10px; border: 1px solid #344153; border-radius: 8px; background: #0f1620; color: var(--text); font-size: 14px; }
 .heating-chart { margin: 8px 0 0; }
 .heating-chart svg { width: 100%; height: auto; display: block; }
 .heating-chart text { fill: var(--subtle); font: 11px Consolas, monospace; }
@@ -49,3 +49,6 @@
   .heating-values { grid-template-columns: repeat(2, minmax(70px, auto)); }
   .heating-events li { grid-template-columns: 1fr; gap: 4px; }
 }
+
+.heating-ramp input { color-scheme: dark; }
+.heating-pause { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 14px 0; }

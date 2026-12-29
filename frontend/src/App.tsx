@@ -17,15 +17,19 @@ import { VoicePanel } from './features/voice/VoicePanel'
 import { LivePanel } from './features/live/LivePanel'
 import { CallHistory, TasksPanel } from './features/live/LiveMemory'
 import { GateTile } from './features/gate/GateTile'
+import { SwitchesTile } from './features/switches/SwitchesTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
 import { TelephonyPanel } from './features/telephony/TelephonyPanel'
 import { NotificationsPanel } from './features/notifications/NotificationsPanel'
+import { PushDevices } from './features/notifications/PushDevices'
 import { SecurityPanel } from './features/security/SecurityPanel'
 import { ChangesPanel } from './features/changes/ChangesPanel'
 import { CamerasPanel } from './features/cameras/CamerasPanel'
 import { HeatingPanel } from './features/heating/HeatingPanel'
 import { AccountPanel } from './features/account/AccountPanel'
+import { UnresolvedIntakes } from './features/intake/UnresolvedIntakes'
+import { HostCard } from './features/host/HostCard'
 import { KioskPanel } from './features/kiosk/KioskPanel'
 
 const viewLabels = {
@@ -182,6 +186,8 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
     </section>
     <div className="dashboard-grid">
       {(role === 'owner' || role === 'operator') && <GateTile credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
       <section className="panel" aria-labelledby="current-state-title"><h2 className="panel-heading" id="current-state-title"><Activity aria-hidden="true" />Stan systemu</h2><p className="panel-description">Gotowość Core i bieżące ustawienia. To nie jest potwierdzenie połączenia z usługami zewnętrznymi.</p><ul className="status-list">
         <StatusRow title="Core" description="Konfiguracja i lokalna baza danych" badge={ready ? 'Gotowy' : 'Wymaga uwagi'} tone={ready ? 'tone-good' : 'tone-warning'} />
         <StatusRow title="Tryb rozmów" description={status.settings.model === 'demo' ? 'Odpowiedzi demonstracyjne' : 'Wybrany dostawca '+(status.settings.model === 'openai' ? 'OpenAI (chmura)' : 'Ollama')+'; model wymaga sprawdzenia'} badge={status.settings.model === 'demo' ? 'DEMO' : status.settings.model === 'openai' ? 'OpenAI' : 'Ollama'} tone="tone-warning" />
@@ -196,11 +202,12 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   return <div className="detail-row"><dt className="detail-label">{label}</dt><dd className="detail-value">{children}</dd></div>
 }
 
-function System({ session, snapshot }: { session: AuthSession; snapshot: Snapshot }) {
+function System({ session, snapshot, onUnauthorized }: { session: AuthSession; snapshot: Snapshot; onUnauthorized: () => void }) {
   const ready = snapshot.ready
   return <div className="system-grid">
     <section className="panel" aria-labelledby="core-state-title"><h2 className="panel-heading" id="core-state-title"><Cpu aria-hidden="true" />Core i gotowość</h2><p className="panel-description">Odczyt z bieżącej instalacji JARVIS OS.</p><dl className="detail-list"><Detail label="Wersja Core">{snapshot.health.version}</Detail><Detail label="Gotowość">{ready.status === 'ready' ? 'Gotowy' : 'Brak gotowości — wymaga uwagi'}</Detail><Detail label="Baza danych">{ready.checks.database ? 'Dostępna' : 'Niedostępna'}</Detail><Detail label="Konfiguracja właściciela">{ready.checks.owner_key ? 'Poprawna' : 'Wymaga uzupełnienia'}</Detail><Detail label="Zdarzenia audytu">{snapshot.status.counts.audit.toLocaleString('pl-PL')}</Detail><Detail label="Automatyzacje">{snapshot.status.counts.automations.toLocaleString('pl-PL')}</Detail></dl><p className="info-note">Gotowość Core nie sprawdza opcjonalnego PostgreSQL, modeli, operatora ani urządzeń.</p></section>
     <section className="panel" aria-labelledby="session-state-title"><h2 className="panel-heading" id="session-state-title"><ShieldCheck aria-hidden="true" />Twoja sesja</h2><p className="panel-description">Uprawnienia są sprawdzane przez serwer przy każdym żądaniu.</p><dl className="detail-list"><Detail label="Rola">{roleLabels[session.identity.role]}</Detail><Detail label="Sposób dostępu">{session.identity.kind === 'session' ? 'Konto użytkownika' : 'Klucz właściciela'}</Detail><Detail label="Użytkownik">{session.identity.username || 'Właściciel instalacji'}</Detail><Detail label="Ważność">{session.identity.expires_at === null ? 'Do rozłączenia tej karty' : new Date(session.identity.expires_at * 1000).toLocaleString('pl-PL')}</Detail><Detail label="API">/api/v1</Detail><Detail label="Tryb integracji">DEMO + opcjonalne odczyty</Detail></dl><p className="info-note">Dane dostępu nie są zapisywane w przeglądarce. Odświeżenie strony kończy lokalne połączenie.</p></section>
+    {session.identity.role === 'owner' && <HostCard credential={session.credential} onUnauthorized={onUnauthorized} />}
   </div>
 }
 
@@ -368,22 +375,22 @@ export default function App() {
           view === 'settings' ? <SettingsPanel credential={session.credential} onUnauthorized={privateUnauthorized} onStatusChanged={() => { void refresh() }} /> :
           view === 'activity' || view === 'logs' ? <ActivityPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'plugins' ? <PluginPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          view === 'workshop' ? <WorkshopPanel credential={session.credential} onUnauthorized={privateUnauthorized} canReadPrivate={isOwner} /> :
+          view === 'workshop' ? <>{isOwner && <UnresolvedIntakes credential={session.credential} onUnauthorized={privateUnauthorized} />}<WorkshopPanel credential={session.credential} onUnauthorized={privateUnauthorized} canReadPrivate={isOwner} /></> :
           view === 'home' ? <HomePanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'devices' ? <DevicesPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'voice' ? <>{isOwner && <><LivePanel credential={session.credential} onEnded={() => setMemoryRefresh(value => value + 1)} /><div className="live-memory-grid"><TasksPanel credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} /><CallHistory credential={session.credential} onUnauthorized={privateUnauthorized} refreshKey={memoryRefresh} onTasksChanged={() => setMemoryRefresh(value => value + 1)} /></div></>}<VoicePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /></> :
-          view === 'kiosk' ? <KioskPanel credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
+          view === 'kiosk' ? <KioskPanel owner={isOwner} credential={session.credential} onUnauthorized={privateUnauthorized} workshopData={isOwner || session.identity.role === 'workshop_reader'} /> :
           view === 'heating' ? <HeatingPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'cameras' ? <CamerasPanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :
           view === 'account' ? <AccountPanel credential={session.credential} onUnauthorized={privateUnauthorized} accountSession={session.identity.kind === 'session'} /> :
           view === 'automations' ? <AutomationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'memory' ? <MemoryPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'telephony' ? <TelephonyPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          view === 'notifications' ? <NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
+          view === 'notifications' ? <><NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /><PushDevices credential={session.credential} onUnauthorized={privateUnauthorized} /></> :
           view === 'changes' ? <ChangesPanel credential={session.credential} onUnauthorized={privateUnauthorized} onStatusChanged={() => { void refresh() }} /> :
           view === 'security' ? <SecurityPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          snapshot ? view === 'dashboard' ? <Dashboard snapshot={snapshot} role={session.identity.role} credential={session.credential} onUnauthorized={privateUnauthorized} /> : <System session={session} snapshot={snapshot} /> : <section className="loading-state" aria-live="polite">{busyRefresh ? <><RefreshCw className="spin" aria-hidden="true" /><p>Odczytywanie danych instalacji…</p></> : <><CircleAlert aria-hidden="true" /><p>Dane są chwilowo niedostępne. Możesz spróbować ponownie.</p></>}</section>}
+          snapshot ? view === 'dashboard' ? <Dashboard snapshot={snapshot} role={session.identity.role} credential={session.credential} onUnauthorized={privateUnauthorized} /> : <System session={session} snapshot={snapshot} onUnauthorized={privateUnauthorized} /> : <section className="loading-state" aria-live="polite">{busyRefresh ? <><RefreshCw className="spin" aria-hidden="true" /><p>Odczytywanie danych instalacji…</p></> : <><CircleAlert aria-hidden="true" /><p>Dane są chwilowo niedostępne. Możesz spróbować ponownie.</p></>}</section>}
         {(view === 'dashboard' || view === 'system') && <p className="footer-note"><Check aria-hidden="true" />Liczniki obejmują wszystkie zapisane rekordy. Odczyt Core nie potwierdza dostępności opcjonalnych usług ani sprzętu.</p>}
       </main>
     </div>

@@ -33,13 +33,15 @@ Adres palnika musi być w sieci lokalnej (adres prywatny albo nazwa `.local`) �
 
 - **Panel** (*Ogrzewanie* w menu): temperatura w warsztacie, stan palnika, moc, misa, komora, olej, płomień/nadmuch/STB; zadana temperatura co 0,5 °C, czas dojścia, *Grzej do…*, *Wyłącz ogrzewanie*; wykres 24 h; zdarzenia. Odświeża się co 10 s.
 - **Głos**: „Jarvis, ustaw warsztat na 19 stopni”, „…w godzinę”, „wyłącz grzanie”, „ile jest stopni w warsztacie?” — w rozmowie na żywo, przez telefon (Twilio) i przez Siri z opcją pełnego asystenta. Można nauczyć JARVIS-a robić to po cichu („ogrzewanie rób po cichu”).
-- **Harmonogram** (*Ustawienia → Ogrzewanie*): np. Pn–Pt 6:30 grzej do 18 °C, Pt 17:00 wyłącz. Wykonuje go JARVIS; wpis spóźniony o więcej niż 3 minuty (np. po restarcie Raspberry) nie jest nadrabiany.
+- **Harmonogram** (*Ustawienia → Ogrzewanie*): np. Pn–Pt 6:30 grzej do 18 °C, Pt 17:00 wyłącz. Wykonuje go JARVIS; włączenie spóźnione o więcej niż 3 minuty (np. po restarcie Raspberry) nie jest nadrabiane, a wyłączenie jest ponawiane do skutku.
+- **Grzanie na czas**: w panelu *Jak długo*, głosem „grzej do 20 przez dwie godziny”. Potem wraca poprzednia temperatura albo ogrzewanie się wyłącza. Harmonogram w tym czasie czeka.
+- **Wolne**: w panelu *Wolne, grzej znów od…*, głosem „nie grzej do poniedziałku”. Harmonogram nie włączy ogrzewania do tego dnia, ale wyłączy je jak zwykle.
 - **Alarmy**: awaria palnika i brak kontaktu dłuższy niż ustawiony (domyślnie 2 min) — czerwony pasek w panelu, wpis w zdarzeniach, JARVIS mówi o nim na początku rozmowy. Alarm znika sam po skasowaniu awarii na palniku albo po powrocie kontaktu; przycisk *Ukryj* chowa go wcześniej.
 - **Pracownicy** (rola *operator*): widzą panel ogrzewania i mogą zadawać temperaturę; ustawień palnika w JARVIS-ie nie zmieniają.
 
 ## Ograniczenia (0.25.0)
 
 - Nie sprawdzone z prawdziwym sterownikiem palnika — testy z symulatorem API zgodnym z firmware (stan, token, 202, limity).
-- Alarmy są w panelu i w rozmowie; JARVIS nie wysyła jeszcze powiadomień push na telefon ani SMS.
+- Alarmy są w panelu, w rozmowie i, po włączeniu w *Powiadomienia → Alarmy na telefon*, na telefonie (niesprawdzone na prawdziwym telefonie). SMS nie ma.
 - Harmonogram działa tylko, gdy działa JARVIS (Raspberry). Palnik bez JARVIS-a trzyma ostatnią nastawę.
 - HomeKit/Siri wbudowane w palnik działają dalej niezależnie od JARVIS-a.

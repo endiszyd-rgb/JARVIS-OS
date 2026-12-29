@@ -1,0 +1,2 @@
+# JARVIS OS: a USB stick was plugged in (or is there at start): refresh the list for the panel and copy the database if it is the chosen one
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jarvis-usb.service"

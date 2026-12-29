@@ -50,6 +50,8 @@ class FakeProvider(live_voice.LiveProvider):
         response = responses[0]['response']
         if 'wymaga_potwierdzenia' in response:
             await self.queue.put(('jarvis_text', 'Uruchomić bramę?'))
+            await self.queue.put(('turn_complete',))
+            await self.queue.put(('user_text', 'tak'))
             await self.queue.put(('tool_call', 'c2', 'brama', {'akcja': 'uruchom', 'potwierdzone': True}))
         else:
             await self.queue.put(('jarvis_text', 'Brama ruszyła.'))
@@ -179,12 +181,12 @@ def test_tools_report_real_failures_instead_of_pretending(client):
     async def scenario():
         await session.provider.connect(live_voice.LiveConfig(), '')
         session.send_client = send
-        session.tools = {'boom': boom, 'slow': slow}
-        await session.run_tool('a', 'boom', {})
+        session.tools = {'czas': boom, 'plan_dnia': slow}
+        await session.run_tool('a', 'czas', {})
         await session.run_tool('b', 'nieznane', {})
         live_voice.TOOL_TIMEOUT, saved = 0.05, live_voice.TOOL_TIMEOUT
         try:
-            await session.run_tool('c', 'slow', {})
+            await session.run_tool('c', 'plan_dnia', {})
         finally:
             live_voice.TOOL_TIMEOUT = saved
     asyncio.run(scenario())
@@ -270,7 +272,7 @@ def test_gemini_live_protocol_against_a_local_websocket_server():
     assert setup['generationConfig'] == {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Orus'}}}}
     assert setup['systemInstruction'] == {'parts': [{'text': 'SYSTEM'}]} and setup['inputAudioTranscription'] == {} and setup['outputAudioTranscription'] == {}
     assert [f['name'] for f in setup['tools'][0]['functionDeclarations']] == ['brama', 'plan_dnia', 'czesci_do_zamowienia', 'pytanie_z_internetu', 'czas',
-        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu', 'ogrzewanie',
+        'zapamietaj', 'szukaj_w_pamieci', 'znajdz_zlecenie', 'szczegoly_zlecenia', 'aktualne_zlecenie', 'dodaj_zadanie', 'lista_zadan', 'zakoncz_zadanie', 'stan_systemu', 'ogrzewanie',
         'naucz_sie', 'zapomnij_zasade', 'tryb_cichy', 'koniec_rozmowy']
     assert {f['behavior'] for f in setup['tools'][0]['functionDeclarations']} == {'BLOCKING'}
     assert setup['contextWindowCompression'] == {'slidingWindow': {}} and setup['sessionResumption'] == {}

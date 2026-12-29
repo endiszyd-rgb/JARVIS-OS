@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,12 +26,13 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .autologika import AUDITED_COMMIT, capabilities as autologika_capabilities
 from . import autologika as autologika_live
-from datetime import datetime
+from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, phone, burner
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, active_order, intake_draft, intake_journal, switches, host, db_check
 from .body_limit import BodyLimit
+from . import push
 from .runtime_config import RuntimeConfig, readiness
 from .security_limits import SecurityConfig, RateLimit
 from . import identity, passkeys, remote_access, security_api, postgres_api, postgres_memory_api, postgres_context_api, postgres_profiles_api, control_ui
@@ -62,6 +64,12 @@ class Manifest(Strict):
     name: str = Field(min_length=1, max_length=100)
     protocol: Literal['demo', 'mcp', 'openapi'] = 'demo'
     description: str = Field(default='', max_length=1000)
+
+class IntakeCheckedIn(Strict):
+    found: bool
+
+class OffcardIn(Strict):
+    id: str | None = Field(pattern=r'^[A-Za-z0-9-]{4,64}$')
 
 class Toggle(Strict):
     enabled: bool
@@ -188,9 +196,19 @@ def create_app(db_path=None, api_key=None):
         heating=getattr(app.state,'burner_monitor',None)
         if heating is not None and getattr(app.state,'burner_autostart',True):
             heating.start(app.state.burner_config)
+        def told():
+            message=host.restored_message(dbfile)
+            if message:
+                with db() as c:
+                    c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),message,time.time())); audit(c,'database.restored',{})
+                host.restored_told(dbfile)
+        await asyncio.to_thread(told)
+        alive=asyncio.create_task(host.watchdog())
         try:yield
         finally:
+            alive.cancel()
             if heating is not None: await heating.stop()
+            await app.state.notifier.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
             await tasks.close()
     app = FastAPI(lifespan=lifespan,title='JARVIS OS', version='0.25.0', docs_url=None, redoc_url=None, openapi_url=None)
@@ -241,8 +259,10 @@ def create_app(db_path=None, api_key=None):
         if schema_version < SCHEMA_VERSION and c.execute("SELECT 1 FROM sqlite_master WHERE name='plugins'").fetchone():
             folder = dbfile.parent / 'backups'
             folder.mkdir(exist_ok=True)
-            with closing(sqlite3.connect(folder / ('before-schema'+str(SCHEMA_VERSION)+'-'+str(uuid.uuid4())+'.sqlite3'))) as dst:
+            copy = folder / ('before-schema'+str(SCHEMA_VERSION)+'-'+str(uuid.uuid4())+'.sqlite3')
+            with closing(sqlite3.connect(copy)) as dst:
                 c.backup(dst)
+            db_check.stamp(copy)
         c.executescript('''
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY, manifest TEXT NOT NULL, enabled INTEGER NOT NULL);
@@ -393,6 +413,33 @@ def create_app(db_path=None, api_key=None):
         with db() as c:
             return {'mode': 'demo_with_optional_readonly', 'settings': settings(c), 'counts': {t: c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in ['plugins', 'memory', 'audit', 'proposals', 'automations', 'notifications']}, 'live_devices': gate_live(c), 'autologika_audit': AUDITED_COMMIT, 'models': ['demo', 'ollama', 'openai']}
 
+    @api.get('/intake/unresolved', dependencies=[Depends(auth)])
+    def intake_unresolved():
+        return {'items': app.state.intake_journal.unresolved()}
+
+    @api.post('/intake/unresolved/{operation_id}', dependencies=[Depends(auth)])
+    def intake_checked(operation_id: str, body: IntakeCheckedIn):
+        try:
+            if not app.state.intake_journal.checked(operation_id, body.found):
+                raise HTTPException(404, 'To przyjęcie jest już wyjaśnione.')
+        except intake_journal.TooEarly as exc:
+            raise HTTPException(409, f'Zapis może jeszcze dotrzeć. Sprawdź za {math.ceil(exc.seconds / 60)} min.') from None
+        with db() as c:
+            audit(c, 'intake.checked_by_owner', {'operation_id': operation_id, 'found': body.found})
+        return {'items': app.state.intake_journal.unresolved()}
+
+    @api.get('/system/host', dependencies=[Depends(auth)])
+    def system_host():
+        return host.report(dbfile.parent)
+
+    @api.put('/system/offcard', dependencies=[Depends(auth)])
+    def system_offcard(body: OffcardIn):
+        if not host.choose_offcard(dbfile.parent, body.id):
+            raise HTTPException(409, 'Tego pendrive’a już nie widać. Podłącz go jeszcze raz.')
+        with db() as c:
+            audit(c, 'database.offcard_chosen', {'chosen': body.id is not None})
+        return host.report(dbfile.parent)
+
     @api.get('/autologika/capabilities', dependencies=[Depends(require('workshop:read'))])
     def read_autologika_capabilities():
         return autologika_capabilities()
@@ -412,9 +459,17 @@ def create_app(db_path=None, api_key=None):
         return await live_adapter().read(order_id)
 
     # ---- AutoLogika live connection (settings in JARVIS) and today's brief ----
+    def live_connection():
+        """(adapter, source) from one read of the settings: an order number is valid only within its source."""
+        with db() as c: return connection_in(c)
+
+    def connection_in(c):
+        stored,revision=autologika_live.load_connection(c)
+        adapter=autologika_live.live_adapter(stored,transport=getattr(app.state,'autologika_transport',None))
+        return adapter,f'{adapter.url}#{revision}'
+
     def live_adapter():
-        with db() as c: stored,_=autologika_live.load_connection(c)
-        return autologika_live.live_adapter(stored,transport=getattr(app.state,'autologika_transport',None))
+        return live_connection()[0]
 
     def live_configured():
         with db() as c: stored,_=autologika_live.load_connection(c)
@@ -1291,13 +1346,16 @@ def create_app(db_path=None, api_key=None):
         for stale in [k for k,v in phone_threads.items() if now-v['last']>THREAD_SECONDS]: phone_threads.pop(stale,None)
         thread=phone_threads.get(key)
         if thread is None:
-            thread=phone_threads[key]={'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False}
-        tools=live_tools('phone:'+principal.id)
-        memory=await run_in_threadpool(live_memory_context,config)
+            order_pointer=await run_in_threadpool(start_order_pointer)   # a parallel question may have started the thread meanwhile
+            thread=phone_threads.setdefault(key,{'id':str(uuid.uuid4()),'turns':[],'transcript':[],'tools':[],'started':now,'last':now,'saved':False,'order':order_pointer})
+        tools=live_tools('phone:'+principal.id,thread['order'])
+        memory=await run_in_threadpool(live_memory_context,config,thread['order'])
         system=live_voice.system_instruction(config,{},memory=memory,rules=rules)+'\n\n'+text_agent.PHONE_STYLE
         async def run_tool(name,args):
             handler=tools.get(name)
-            if handler is None or name in text_agent.EXCLUDED: return False,{'blad':'Nieznane narzędzie: '+name}
+            if handler is None or not tool_catalog.BY_NAME[name].get('siri',True): return False,{'blad':'Nieznane narzędzie: '+name}
+            args,refusal=tool_catalog.checked_args(name,args)
+            if refusal: return False,{'blad':refusal}
             try:
                 result=await asyncio.wait_for(handler(args),25)
             except asyncio.TimeoutError:
@@ -1310,7 +1368,7 @@ def create_app(db_path=None, api_key=None):
             return ok,result
         try:
             answer=await text_agent.ask(api_key=config.api_key,model=config.summary_model,system=system,history=thread['turns'],text=text,
-                                        tools_schema=live_voice.TOOLS,run_tool=run_tool,transport=app.state.text_agent_transport)
+                                        tools_schema=tool_catalog.declarations(siri=True,optional=tuple(tools)),run_tool=run_tool,transport=app.state.text_agent_transport)
         except HTTPException as exc:
             await run_in_threadpool(lambda: log_audit('voice.phone_failed',{'status':exc.status_code,'detail':str(exc.detail)[:80]}))
             return {'speech':'Nie mogę teraz odpowiedzieć: '+str(exc.detail)+'.','kind':'error','sources':[],'error':str(exc.detail)}
@@ -1511,7 +1569,51 @@ def create_app(db_path=None, api_key=None):
     app.state.live_provider_factory=lambda config: live_voice.PROVIDERS[config.provider]()
     LIVE_ACTIONS={'stan':'status','uruchom':'toggle','otworz':'open','zamknij':'close','stop':'stop'}
 
-    def live_tools(key):
+    def start_order_pointer():
+        """The previous conversation's order, read once when a conversation starts (blocking: run in a thread)."""
+        if not live_configured(): return active_order.Pointer()
+        try: source=live_connection()[1]
+        except HTTPException: return active_order.Pointer()
+        with db() as c: pointer=active_order.Pointer(active_order.load(c,source))
+        pointer.numbers_from=source
+        return pointer
+
+    app.state.intake_parking=intake_draft.Parking()
+    app.state.intake_journal=intake_journal.StoredJournal(db)
+    app.state.intake_factory=None   # (session id) -> intake_flow.Intake for one conversation; set once AutoLogika Bridge is paired
+    def live_tools(key,pointer,intake=None):
+        def changed(turn):
+            pointer.forget(turn)   # a newer choice, already made on the new connection, stays
+            return HTTPException(409,'połączenie zmieniło się w trakcie, wyszukaj auto ponownie')
+        async def workshop_read(turn,ident=None,origin=None):
+            """(data, source) from AutoLogika. An order number is sent only to the connection it came from, and an answer
+            that arrives after the connection was changed is dropped; neither is retried on the new connection.
+            ``origin``: where this very number came from, taken when the command started. A search running at the same
+            time may already have moved ``pointer.numbers_from`` to the new connection."""
+            adapter,source=await run_in_threadpool(live_connection)
+            if ident is not None and origin!=source: raise changed(turn)
+            data=(await adapter.read(ident))['data']
+            if (await run_in_threadpool(live_connection))[1]!=source: raise changed(turn)
+            if ident is None: pointer.numbers_from=source
+            return data,source
+        async def current_order():
+            source=(await run_in_threadpool(live_connection))[1]
+            return pointer.current(source)
+        async def leave(turn):
+            """The owner moved on: this conversation and the next one must not come back to the previous car."""
+            dropped=pointer.forget(turn)
+            def clear():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE'); pointer.discard(c,dropped)
+            if dropped: await run_in_threadpool(clear)
+        async def remember_order(order,source,chosen=True,turn=None):
+            def save():
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if connection_in(c)[1]!=source: raise changed(turn)   # same transaction as the write
+                    return pointer.remember(c,order,source,chosen=chosen,turn=turn)
+            return await run_in_threadpool(save)
+        FROM_BEFORE={'z_poprzedniej_rozmowy':'Upewnij się, że chodzi o to auto.'}
         async def brama(args):
             action=LIVE_ACTIONS.get(str(args.get('akcja','')))
             if action is None: return {'blad':'Nieznana akcja bramy'}
@@ -1528,7 +1630,7 @@ def create_app(db_path=None, api_key=None):
                 if exc.status_code==429: return {'blad':'Brama dostała polecenie przed chwilą, odczekaj kilka sekund'}
                 return {'blad':'Sterownik bramy: '+str(exc.detail)[:200]}
             if result.get('status')=='confirmation_required':
-                return {'wymaga_potwierdzenia':result['prompt'],'uwaga':'Zapytaj właściciela; po „tak” wywołaj ponownie z potwierdzone=true w ciągu 10 sekund.'}
+                return {'wymaga_potwierdzenia':result['prompt'],'uwaga':'Zapytaj właściciela i poczekaj na wyraźne „tak”; dopiero wtedy wywołaj tę samą akcję z potwierdzone=true, w ciągu 10 sekund. Bez usłyszanego „tak” brama nie ruszy.'}
             gate_state=result.get('gate',result)
             return {'wykonano':result.get('action',action),'stan':gate_state.get('state_label'),'symulator':config.driver=='simulator',
                     'wyslano_do_sterownika':bool(result.get('external_request_sent'))}
@@ -1579,7 +1681,8 @@ def create_app(db_path=None, api_key=None):
             words=live_memory.terms(phrase)
             if not words: return {'blad':'Podaj numer rejestracyjny, markę, model albo klienta'}
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką (widok AutoLogika: adres i PIN)'}
-            try: orders=(await live_adapter().read())['data']
+            turn=pointer.begin(); await leave(turn)   # a new car was named: "to auto" must not fall back to the previous one
+            try: orders,source=await workshop_read(turn)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             plate_query=re.sub(r'[^a-z0-9]','',live_memory.fold(phrase))
             found=[]
@@ -1592,26 +1695,70 @@ def create_app(db_path=None, api_key=None):
             found.sort(key=lambda item:-item[0])
             best=found[0][0] if found else 0
             hits=[autologika_live._summary(row) for score,row in found if score==best][:6]
+            if len(hits)==1:
+                try: await remember_order(hits[0],source,turn=turn)
+                except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             if not hits: return {'nie_znaleziono':phrase,'uwaga':'Lista obejmuje tylko otwarte zlecenia (bez wydanych), maks. 100.'}
             return {'zlecenia':[{k:v for k,v in {'id':h['id'],'auto':' '.join(str(h.get(x)) for x in ('make','model') if h.get(x)),
                                  'rejestracja':h.get('plate'),'klient':h.get('customer'),'opis':h.get('title'),'status':h['status_label'],
                                  'termin':h.get('due_at')}.items() if v} for h in hits],
                     **({'uwaga':'Pasuje kilka — zapytaj, o które chodzi.'} if len(hits)>1 else {})}
         async def szczegoly_zlecenia(args):
-            ident=args.get('id')
+            ident,origin=args.get('id'),pointer.numbers_from
             if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
-            if type(ident) is not int or ident<=0: return {'blad':'Podaj numer zlecenia'}
+            if ident is not None and (type(ident) is not int or ident<=0): return {'blad':'Podaj numer zlecenia'}
+            turn=pointer.turn if ident is None else pointer.begin()
             if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
-            try: data=(await live_adapter().read(ident))['data']
+            try:
+                current=await current_order()
+                if ident is None:
+                    if current is None: return {'blad':'Nie wiem, o które auto chodzi — podaj rejestrację, markę albo klienta'}
+                    ident,origin,chosen=current['id'],current['source'],False
+                else:
+                    chosen=True
+                    if current is None or current['id']!=ident: await leave(turn)   # another car was named, even if reading it fails
+                data,source=await workshop_read(turn,ident,origin)
+                await remember_order(data['order'],source,chosen,turn)
             except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
             def short(value):
                 if isinstance(value,dict): return {k:short(v) for k,v in list(value.items())[:20] if v not in (None,'',[],{})}
                 if isinstance(value,list): return [short(v) for v in value[:10]]
                 return value[:300] if isinstance(value,str) else value
+            inherited=pointer.inherited
             order=autologika_live._summary(data['order'])
-            return {'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
+            return {**(FROM_BEFORE if inherited else {}),
+                    'zlecenie':{k:v for k,v in order.items() if v not in (None,'')},'notatki':short(data['notes']),'diagnostyka':short(data['diag']),
                     'czesci':[{k:p.get(k) for k in ('name','part_no','qty','status','supplier','expected_at') if p.get(k) not in (None,'')} for p in data['parts'][:15]],
                     'platnosci':[short({k:v for k,v in p.items() if k!='order_id'}) for p in data['payments'][:10]]}
+        async def aktualne_zlecenie(args):
+            action=args.get('akcja')
+            if action not in ('pokaz','ustaw','wyczysc'): return {'blad':'Nieznana akcja'}
+            turn=pointer.turn if action=='pokaz' else pointer.begin()
+            if not live_configured(): return {'blad':'Brak połączenia z AutoLogiką'}
+            ident,origin=args.get('id'),pointer.numbers_from
+            if isinstance(ident,float) and ident.is_integer(): ident=int(ident)
+            try:
+                current=await current_order()
+                if action=='wyczysc':
+                    await leave(turn)
+                    return {'wyczyszczono':current is not None}
+                if action=='pokaz':
+                    if current is None: return {'brak':'Nie ma aktualnego zlecenia'}
+                    ident,origin=current['id'],current['source']
+                else:
+                    if type(ident) is not int or ident<=0:
+                        await leave(turn); return {'blad':'Najpierw znajdź zlecenie i podaj jego numer'}
+                    if current is None or current['id']!=ident: await leave(turn)
+                data,source=await workshop_read(turn,ident,origin)
+                order=data['order']
+                saved=await remember_order(order,source,action=='ustaw',turn)
+            except HTTPException as exc: return {'blad':'AutoLogika: '+str(exc.detail)[:160]}
+            inherited=pointer.inherited
+            info=autologika_live._summary(order)
+            if saved is None:
+                return {'zlecenie_zamkniete':active_order.label(order),'status':info['status_label']}
+            return {**(FROM_BEFORE if inherited else {}),
+                    'aktualne':{'id':order['id'],'auto':saved['label'],'opis':info['title'],'status':info['status_label']}}
         async def dodaj_zadanie(args):
             def add():
                 with db() as c:
@@ -1654,6 +1801,8 @@ def create_app(db_path=None, api_key=None):
                    'wyszukiwanie_w_internecie':answer_config.provider if answer_config.enabled and answer_config.key() else 'nieskonfigurowane',
                    'pamiec':f'{notes} notatek, {open_tasks} otwartych zadań, zapis rozmów '+('włączony' if live_config.remember_calls else 'wyłączony'),
                    'rozmowy_na_zywo':len(live_sessions)}
+            problems=(await run_in_threadpool(host.report,dbfile.parent))['problems']
+            if problems: state['komputer_jarvisa']=problems
             heating=burner_config()
             state['ogrzewanie']=burner_monitor.snapshot(heating)['summary'] if heating.enabled and not heating.ready() else 'palnik niepodłączony'
             if camera_config.enabled and camera_config.mode=='builtin':
@@ -1703,31 +1852,96 @@ def create_app(db_path=None, api_key=None):
                     target=args.get('temperatura')
                     ramp=args.get('czas_dojscia_min')
                     if isinstance(ramp,float) and ramp.is_integer(): ramp=int(ramp)
-                    _,message=await burner_heat(True,target,ramp,'voice')
+                    minutes=args.get('na_ile_min')
+                    if isinstance(minutes,float) and minutes.is_integer(): minutes=int(minutes)
+                    _,message=await burner_heat(True,target,ramp,'voice',minutes)
                 elif action=='wylacz':
                     _,message=await burner_heat(False,None,None,'voice')
                 elif action=='stan':
                     await burner_monitor.poll_once(config); message=None
+                elif action in ('wstrzymaj_harmonogram','wznow_harmonogram'):
+                    if not config.schedule_enabled: return {'blad':'Harmonogram ogrzewania jest wyłączony w ustawieniach'}
+                    try: day=date.fromisoformat(str(args.get('wznow_od') or '')) if action=='wstrzymaj_harmonogram' else None
+                    except ValueError: return {'blad':'Zapytaj, od którego dnia harmonogram ma znów grzać'}
+                    async with burner_monitor.lock: message=heating_pause(day,'voice')
+                    return {'wykonano':message,'stan':burner_monitor.snapshot(config)['summary']}
                 else: return {'blad':'Nieznana akcja ogrzewania'}
             except HTTPException as exc: return {'blad':str(exc.detail)[:200]}
             if message: await burner_monitor.poll_once(config)   # answer with the burner's state after the command
             snapshot=burner_monitor.snapshot(config)
             result={'stan':snapshot['summary']}
+            if snapshot['timer']: result['grzanie_na_czas_do']=f"{datetime.fromtimestamp(snapshot['timer']['until'],burner.TZ):%d.%m %H:%M}"
+            if snapshot['paused_until']: result['harmonogram_nie_grzeje_do']=f"{datetime.fromtimestamp(snapshot['paused_until'],burner.TZ):%d.%m}"
             if message: result['wykonano']=message+' (palnik przyjął polecenie; dojście do temperatury trwa)'
             if snapshot['alarms']: result['alarmy']=[a['message'] for a in snapshot['alarms']]
             return result
-        return {'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
+        handlers={'naucz_sie':naucz_sie,'zapomnij_zasade':zapomnij_zasade,'tryb_cichy':tryb_cichy,'koniec_rozmowy':koniec_rozmowy,
                 'brama':brama,'plan_dnia':plan_dnia,'czesci_do_zamowienia':czesci,'pytanie_z_internetu':internet,'czas':czas,
-                'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,
+                'zapamietaj':zapamietaj,'szukaj_w_pamieci':szukaj_w_pamieci,'znajdz_zlecenie':znajdz_zlecenie,'szczegoly_zlecenia':szczegoly_zlecenia,'aktualne_zlecenie':aktualne_zlecenie,
                 'dodaj_zadanie':dodaj_zadanie,'lista_zadan':lista_zadan,'zakoncz_zadanie':zakoncz_zadanie,'stan_systemu':stan_systemu,
                 'ogrzewanie':ogrzewanie}
+        async def przyjecie_auta(args):
+            action=args['akcja']
+            approved=live_voice.approval.get()   # (turn, the exact question answered), given only by Session
+            result=None
+            if action=='odwolaj': result=await intake.cancel()
+            elif args.get('wznow'):
+                if set(args)-{'akcja','wznow','potwierdzone'}: return {'blad':'Najpierw samo wznów, potem przekaż nowe dane.'}
+                result=await intake.resume(args['wznow'])
+            elif action=='dane' or set(args)-{'akcja'}:
+                changes={k:v for k,v in args.items() if k in intake_draft.CHECKS}
+                if args.get('usun') in intake_draft.CHECKS: changes[args['usun']]=None
+                result=await intake.update(changes,choice=args.get('wybor'),bay='' if args.get('usun')=='stanowisko' else args.get('stanowisko'))
+            # data sent along with "zapisz": the same as already read may be saved, anything new is read first
+            if action=='zapisz' and not args.get('wznow') and (result is None or approved and intake.question==approved[1] and result.get('wymaga_potwierdzenia')):
+                result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
+            if result.get('wymaga_potwierdzenia'):
+                result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
+                result['_pytanie']=intake.question
+            return result
+        async def wlacznik(args):
+            config=switch_config()
+            action=args['akcja']; on=action=='wlacz'
+            devices=[d for d in config.devices if d.enabled]
+            if args.get('wszystkie_swiatla'): chosen=[d for d in devices if d.kind=='light']
+            elif args.get('nazwa'): chosen=switches.find(config,args['nazwa'])
+            else: chosen=devices if action=='stan' else []
+            if not chosen: return {'blad':'Nie ma takiego urządzenia','dostepne':[d.name for d in devices]}
+            if action=='stan':
+                async def read(device):
+                    try: value=await read_switch(device)
+                    except HTTPException as exc: return str(exc.detail).split(': ',1)[-1]
+                    return {True:'włączone',False:'wyłączone',None:'urządzenie nie podaje stanu'}[value]
+                return {'stan':dict(zip([d.name for d in chosen],await asyncio.gather(*(read(d) for d in chosen))))}
+            if len(chosen)>1 and not args.get('wszystkie_swiatla'):
+                return {'blad':'Pasuje kilka urządzeń, zapytaj które','pasuja':[d.name for d in chosen]}
+            about=action+':'+','.join(sorted(d.id for d in chosen))
+            approved=live_voice.approval.get()
+            asking=[d.name for d in chosen if d.asks(on)]
+            if asking and not (approved and approved[1]==about):
+                if key.startswith('phone:'): return {'blad':'To urządzenie wymaga potwierdzenia, a przez Siri nie da się go dać. Powiedz to w rozmowie albo użyj panelu.'}
+                return {'wymaga_potwierdzenia':('Włączyć: ' if on else 'Wyłączyć: ')+', '.join(d.name for d in chosen)+'?','_pytanie':about}
+            async def switch(device):
+                try: return switches.spoken(device,on,await run_switch(device,on,'voice')),True
+                except HTTPException as exc: return str(exc.detail),False
+            results=await asyncio.gather(*(switch(d) for d in chosen))
+            if not any(ok for _,ok in results): return {'blad':' '.join(text for text,_ in results)}
+            return {'wykonano':[text for text,_ in results]}
+        if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
+        if any(d.enabled for d in switch_config().devices): handlers['wlacznik']=wlacznik
+        if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
+        return handlers
 
-    def live_memory_context(config):
+    def live_memory_context(config,pointer):
+        current=None
+        if live_configured():
+            try: current=pointer.current(live_connection()[1])
+            except HTTPException: pass
         with db() as c:
             notes=[r[0] for r in c.execute('SELECT text FROM memory ORDER BY created DESC LIMIT 15')]
             calls=live_memory.context_lines(c,config.context_calls) if config.remember_calls else []
             tasks=[t['text']+(f" (termin {t['due']})" if t['due'] else '') for t in live_memory.list_tasks(c,'open',15)]
-        return {'notatki':notes,'rozmowy':calls,'zadania':tasks}
+        return {'notatki':notes,'rozmowy':calls,'zadania':tasks,**({'zlecenie':f"nr {current['id']}, {current['label']}"+(' — z poprzedniej rozmowy, za pierwszym razem powiedz, o które auto chodzi' if pointer.inherited else '')} if current else {})}
 
     summary_jobs=set()
     app.state.live_summary_transport=None
@@ -1871,13 +2085,18 @@ def create_app(db_path=None, api_key=None):
             session_id=str(uuid.uuid4())
             live_sessions.add(session_id)
             provider=app.state.live_provider_factory(config)
-            session=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
+            session=intake=None; why='ended'; started=time.monotonic(); scale=app.state.live_time_scale
             try:
                 facts=await live_facts() if greet else {}
-                memory=await run_in_threadpool(live_memory_context,config)
+                pointer=await run_in_threadpool(start_order_pointer)
+                memory=await run_in_threadpool(live_memory_context,config,pointer)
+                intake=app.state.intake_factory(session_id) if app.state.intake_factory else None
+                if intake is not None: intake.attach(app.state.intake_parking,principal.id)
+                tools=live_tools('live:'+session_id,pointer,intake)
+                provider.optional_tools=tuple(name for name in tools if tool_catalog.BY_NAME[name].get('optional'))
                 await provider.connect(config,live_voice.system_instruction(config,facts,memory=memory,rules=rules,silent=silent,woken=woken))
                 max_seconds=config.max_minutes*60
-                session=live_voice.Session(provider,live_tools('live:'+session_id),send_client,10**9 if continuous else max_seconds,
+                session=live_voice.Session(provider,tools,send_client,10**9 if continuous else max_seconds,
                                            audit=lambda e,d: log_event(e,d),silent=silent)
                 await send_client('event',{'type':'ready','model':config.model,'voice':config.voice,'provider':provider.name,'mode':mode,
                                            'in_rate':live_voice.IN_RATE,'out_rate':live_voice.OUT_RATE})
@@ -1923,6 +2142,10 @@ def create_app(db_path=None, api_key=None):
             finally:
                 live_sessions.discard(session_id)
                 await provider.close()
+                if intake is not None:
+                    closing_job=asyncio.create_task(intake.close())   # waits for a save in progress, which may outlast the client
+                    summary_jobs.add(closing_job); closing_job.add_done_callback(summary_jobs.discard)
+                    await asyncio.wait({closing_job},timeout=1)
                 summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}
                 await run_in_threadpool(log_event,'voice.live_ended',{'session':session_id,'reason':why,**summary})
                 def count():
@@ -2003,6 +2226,10 @@ def create_app(db_path=None, api_key=None):
         on:bool=Field(strict=True)
         target:float|None=Field(default=None,ge=burner.TARGET_MIN,le=burner.TARGET_MAX,strict=True)
         ramp:int|None=Field(default=None,ge=0,le=600,strict=True)
+        minutes:int|None=Field(default=None,ge=burner.TIMER_MIN,le=burner.TIMER_MAX,strict=True)
+
+    class HeatingPause(Strict):
+        resume_on:date|None
 
     def burner_config():
         with db() as c: config,_=burner.load(c)
@@ -2010,18 +2237,141 @@ def create_app(db_path=None, api_key=None):
     app.state.burner_config=burner_config
     burner_monitor=burner.Monitor(db,audit)
     app.state.burner_monitor=burner_monitor
+    notifier=push.Notifier(db,audit)
+    app.state.notifier=notifier
+    burner_monitor.on_alarm=lambda title,message: notifier.alarm(title,message,tag='burner',view='heating')
 
-    async def burner_heat(on,target,ramp,source):
+    class PushDevice(Strict):
+        endpoint:str=Field(max_length=1000)
+        p256dh:str=Field(max_length=200)
+        auth:str=Field(max_length=60)
+        name:str=Field(default='',max_length=60)
+
+    @api.get('/push',dependencies=[Depends(auth)])
+    def push_overview():
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            data=push.ensure(c)
+        return {'public_key':push.public_key(data),'devices':push.listed(data)}
+
+    @api.post('/push/devices',status_code=201,dependencies=[Depends(auth)])
+    def push_add(body:PushDevice):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            ident=push.add(c,body.endpoint,body.p256dh,body.auth,body.name)
+            audit(c,'push.device_added',{'id':ident})
+        return {'id':ident}
+
+    @api.delete('/push/devices/{ident}',dependencies=[Depends(auth)])
+    def push_remove(ident:uuid.UUID):
+        notifier.removed.add(str(ident))   # first: an alarm being sent right now must not start another attempt
+        try:
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE')
+                if not push.remove(c,str(ident)): raise HTTPException(404,'Nie ma takiego urządzenia')
+                audit(c,'push.device_removed',{'id':str(ident)})
+        except Exception:
+            notifier.removed.discard(str(ident))   # still on the list, so it still gets alarms
+            raise
+        return {'removed':str(ident)}
+
+    @api.post('/push/devices/{ident}/test',dependencies=[Depends(auth)])
+    async def push_test(ident:uuid.UUID):
+        result=await notifier.send('JARVIS','To jest próbne powiadomienie z warsztatu.',tag='test',view='notifications',only=str(ident),delays=())
+        if not result['sent']: raise HTTPException(502,'Powiadomienie nie zostało przyjęte; włącz powiadomienia na tym urządzeniu ponownie')
+        return result
+
+    async def burner_heat(on,target,ramp,source,minutes=None):
         config=burner_config()
-        sent=await burner.send_heat(config,on,target,ramp,burner_monitor.transport)
+        sent,plan=await burner_monitor.command(config,on,target,ramp,minutes)
         if on and 'target' in sent: message=f"Ogrzewanie do {sent['target']:.1f} °C".replace('.',',')
         else: message='Ogrzewanie włączone' if on else 'Ogrzewanie wyłączone'
         if on and 'ramp' in sent: message+=f", dojście {sent['ramp']} min"
+        if plan.until:
+            message+=f", do {datetime.fromtimestamp(plan.until,burner.TZ):%H:%M}, potem "+(f"z powrotem {plan.after_target:.1f} °C".replace('.',',') if plan.after_on else 'wyłączę')
         with db() as c:
-            burner.add_event(c,'polecenie',message,source)
-            audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'source':source})
+            burner.add_event(c,'polecenie',message,source,now=burner_monitor.clock())
+            audit(c,'burner.heat',{'on':on,'target':sent.get('target'),'ramp':sent.get('ramp'),'minutes':minutes,'source':source})
         burner_monitor.wake.set()   # read the new state right away
         return sent,message
+
+    def heating_pause(resume_on,source):
+        until=None
+        if resume_on is not None:
+            now=datetime.fromtimestamp(burner_monitor.clock(),burner.TZ)
+            if not 1<=(resume_on-now.date()).days<=burner.PAUSE_DAYS:
+                raise HTTPException(422,f'Podaj dzień od jutra, najdalej za {burner.PAUSE_DAYS} dni')
+            until=datetime(resume_on.year,resume_on.month,resume_on.day,tzinfo=burner.TZ).timestamp()
+        burner_monitor.pause(until)
+        message=f'Harmonogram nie włączy ogrzewania do {resume_on:%d.%m}, wyłączanie działa' if until else 'Harmonogram znów włącza ogrzewanie'
+        with db() as c:
+            burner.add_event(c,'harmonogram',message,source,now=burner_monitor.clock())
+            audit(c,'burner.schedule_paused',{'resume_on':str(resume_on) if until else None,'source':source})
+        return message
+
+    # ---- Lights, sockets and computers added by the owner (CL-304) ----
+    class SwitchesUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    class SwitchSet(Strict):
+        on:bool=Field(strict=True)
+        confirmed:bool=Field(default=False,strict=True)
+
+    switch_controller=switches.Controller()
+    app.state.switches=switch_controller
+
+    def switch_config():
+        with db() as c: return switches.load(c)[0]
+
+    def check_switch(device):
+        with db() as c: switches.check(switches.Config(devices=[device]),gate.load(c)[0],burner.load(c)[0])
+
+    async def read_switch(device):
+        check_switch(device)
+        return await switch_controller.state(device)
+
+    async def run_switch(device,on,source):
+        check_switch(device)
+        try: result=await switch_controller.set(device,on)
+        except HTTPException as exc:
+            with db() as c: audit(c,'switch.failed',{'id':device.id,'on':on,'source':source,'status':exc.status_code})
+            raise
+        with db() as c: audit(c,'switch.set',{'id':device.id,'on':on,'source':source,'sent':result['wyslano'],'state':result['stan']})
+        return result
+
+    def switch_by_id(ident):
+        device=next((d for d in switch_config().devices if d.id==ident and d.enabled),None)
+        if device is None: raise HTTPException(404,'Nie ma takiego urządzenia')
+        return device
+
+    @api.get('/devices/switches',dependencies=[Depends(auth)])
+    def switches_list():
+        return {'devices':[{'id':d.id,'name':d.name,'kind':d.kind,'ask_on':d.ask_on,'ask_off':d.ask_off} for d in switch_config().devices if d.enabled]}
+
+    @api.get('/devices/switches/{ident}',dependencies=[Depends(auth)])
+    async def switch_state(ident:str):
+        return {'on':await read_switch(switch_by_id(ident))}
+
+    @api.post('/devices/switches/{ident}',dependencies=[Depends(auth)])
+    async def switch_set(ident:str,body:SwitchSet):
+        device=switch_by_id(ident)
+        if device.asks(body.on) and not body.confirmed: raise HTTPException(409,'confirmation_required')
+        result=await run_switch(device,body.on,'panel')
+        return {'on':result['stan'],'sent':result['wyslano'],'message':switches.spoken(device,body.on,result)}
+
+    @api.get('/config/switches',dependencies=[Depends(auth)])
+    def switches_config_read():
+        with db() as c: config,revision=switches.load(c)
+        return {'config':config.masked(),'revision':revision}
+
+    @api.put('/config/switches',dependencies=[Depends(auth)])
+    def switches_config_write(body:SwitchesUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            config,revision=switches.save(c,body.config,body.revision,gate.load(c)[0],burner.load(c)[0])
+            audit(c,'switches.config_changed',{'revision':revision,'count':len(config.devices)})
+        return {'config':config.masked(),'revision':revision}
 
     @api.get('/config/burner',dependencies=[Depends(auth)])
     def burner_config_read():
@@ -2056,8 +2406,13 @@ def create_app(db_path=None, api_key=None):
 
     @api.post('/heating/heat')
     async def heating_heat(body:BurnerHeat,principal=Depends(require('heating:control'))):
-        sent,message=await burner_heat(body.on,body.target,body.ramp,'panel:'+principal.id[:24])
+        sent,message=await burner_heat(body.on,body.target,body.ramp,'panel:'+principal.id[:24],body.minutes)
         return {'sent':sent,'message':message}
+
+    @api.put('/heating/pause',dependencies=[Depends(auth)])
+    async def heating_pause_write(body:HeatingPause):
+        async with burner_monitor.lock: message=heating_pause(body.resume_on,'panel')
+        return {'message':message}
 
     @api.get('/heating/history',dependencies=[Depends(require('heating:control'))])
     def heating_history(hours:int=Query(24,ge=1,le=burner.HISTORY_DAYS*24)):
@@ -2177,14 +2532,16 @@ def create_app(db_path=None, api_key=None):
         session_id=str(uuid.uuid4())
         live_sessions.add(session_id)
         provider=(app.state.phone_provider_factory or app.state.live_provider_factory)(live)
-        tools=live_tools('phone-call:'+session_id)
+        pointer=await run_in_threadpool(start_order_pointer)
+        tools=live_tools('phone-call:'+session_id,pointer)
         if not config.pin:
             async def no_gate(args): return {'blad':'Brama przez telefon działa tylko z ustawionym PIN-em (Ustawienia → Telefon).'}
             tools['brama']=no_gate
         session=None; started=time.monotonic(); limit=live.daily_minutes*60
         try:
             facts=await live_facts()
-            memory=await run_in_threadpool(live_memory_context,live)
+            memory=await run_in_threadpool(live_memory_context,live,pointer)
+            provider.optional_tools=tuple(name for name in tools if tool_catalog.BY_NAME[name].get('optional'))
             await provider.connect(live,live_voice.system_instruction(live,facts,memory=memory,rules=rules,silent=silent)+'\n\n'+phone.CALL_STYLE)
             session=live_voice.Session(provider,tools,send_client,live.max_minutes*60,audit=lambda e,d: log_event(e,d),silent=silent)
             await provider.send_text('(Właściciel dzwoni do Ciebie przez telefon. Przywitaj się jednym krótkim zdaniem.)')

@@ -19,6 +19,9 @@ RPI = ROOT / 'scripts' / 'rpi'
 posix_only = pytest.mark.skipif(os.name == 'nt', reason='bash scripts for the Raspberry Pi run on Linux')
 
 
+UNITS = ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer', 'jarvis-usb.service', 'jarvis-usb.path')
+
+
 def load_builder():
     spec = importlib.util.spec_from_file_location('build_rpi_package', ROOT / 'scripts' / 'build_rpi_package.py')
     module = importlib.util.module_from_spec(spec)
@@ -87,19 +90,19 @@ def test_installer_keeps_secrets_private_and_listens_locally():
 
 
 def test_units_have_no_unreplaced_placeholders():
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         assert '@' not in render(unit).replace('noreply@', ''), unit
     installer = (RPI / 'install.sh').read_text(encoding='utf-8')
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         assert unit in installer
 
 
 @posix_only
 @pytest.mark.skipif(not shutil.which('systemd-analyze'), reason='systemd-analyze not installed')
 def test_units_pass_systemd_verify(tmp_path):
-    for unit in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'):
+    for unit in UNITS:
         (tmp_path / unit).write_text(render(unit), encoding='utf-8')
-    result = subprocess.run(['systemd-analyze', 'verify', '--man=no', *(str(tmp_path / u) for u in ('jarvis.service', 'jarvis-backup.service', 'jarvis-backup.timer'))],
+    result = subprocess.run(['systemd-analyze', 'verify', '--man=no', *(str(tmp_path / u) for u in UNITS)],
                             capture_output=True, text=True, env={'SYSTEMD_LOG_LEVEL': 'warning', 'PATH': '/usr/bin:/bin'})
     problems = [line for line in result.stderr.splitlines() if 'Unknown key' in line or 'Invalid' in line or 'Failed' in line]
     assert not problems, result.stderr
@@ -124,6 +127,35 @@ def test_backup_script_makes_single_file_copies_and_rotates(tmp_path):
         with sqlite3.connect(copy) as connection:
             assert connection.execute('PRAGMA journal_mode').fetchone()[0] == 'delete'
             assert connection.execute('SELECT text FROM owner_tasks').fetchone()[0] == 'wymienić klocki'
+
+
+@posix_only
+@pytest.mark.skipif(shutil.which('sqlite3') is None, reason='sqlite3 CLI not installed')
+def test_a_copy_made_with_a_late_clock_is_still_the_newest(tmp_path):
+    with sqlite3.connect(tmp_path / 'j.db') as connection:
+        connection.execute('CREATE TABLE t(x)')
+    folder = tmp_path / 'b'
+    folder.mkdir()
+    for number in range(3):
+        shutil.copy(tmp_path / 'j.db', folder / f'nightly-2030010{number}-000000.sqlite3')
+        os.utime(folder / f'nightly-2030010{number}-000000.sqlite3', (1893456000 + number,) * 2)   # 2030: ahead of the clock
+    before = set(folder.iterdir())
+    subprocess.run([str(RPI / 'backup.sh'), str(tmp_path / 'j.db'), str(folder), '2'], check=True, capture_output=True)
+    left = sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime)
+    assert len(left) == 2 and left[-1] not in before
+
+
+@posix_only
+def test_every_script_that_makes_a_copy_uses_the_same_order(tmp_path):
+    rule = re.compile(r'^stamp_newest\(\) \{\n.*?^\}\n', re.M | re.S)
+    backup, install = ((RPI / name).read_text(encoding='utf-8') for name in ('backup.sh', 'install.sh'))
+    assert rule.search(backup).group() == rule.search(install).group()
+    assert install.count('stamp_newest "$') == 2 and 'stamp_newest "$imported"' in install.split('imported="$DATA')[1]
+    for number, name in enumerate(('nightly-1', 'imported-1', 'before-update-1')):   # all within one second, by a late clock
+        (tmp_path / f'{name}.sqlite3').touch()
+        os.utime(tmp_path / f'{name}.sqlite3', (1000, 1000))
+        subprocess.run(['bash', '-euo', 'pipefail', '-c', rule.search(backup).group() + 'stamp_newest "$1"', 'x', str(tmp_path / f'{name}.sqlite3')], check=True)
+        assert (tmp_path / f'{name}.sqlite3').stat().st_mtime == 1000 + number
 
 
 @posix_only

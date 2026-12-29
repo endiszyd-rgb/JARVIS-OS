@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import asyncio
 import ipaddress
 import json
+import logging
 import re
 import time
 import uuid
@@ -28,6 +29,10 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import host
+
+log = logging.getLogger('jarvis.burner')
+
 SECRET_MASK = '••••••••'
 TZ = ZoneInfo('Europe/Warsaw')
 TARGET_MIN, TARGET_MAX = 5.0, 28.0      # firmware limits for the workshop air setpoint
@@ -35,6 +40,10 @@ MISSING = -999                          # firmware sends -999 for a missing/brok
 HISTORY_EVERY = 60                      # seconds between stored history points
 HISTORY_DAYS = 30
 EVENTS_KEEP = 500
+WINDOW = 180                            # seconds in which a scheduled start may still happen; switching off has no limit
+TIMER_MIN, TIMER_MAX = 15, 720          # minutes of heating "for a while"
+PAUSE_DAYS = 60
+CLOCK_PATIENCE = 120                    # every start waits a moment for the network time; longer is worth telling
 DAYS = ('pn', 'wt', 'sr', 'cz', 'pt', 'so', 'nd')
 DAY_NAMES = {'pn': 'poniedziałek', 'wt': 'wtorek', 'sr': 'środa', 'cz': 'czwartek', 'pt': 'piątek', 'so': 'sobota', 'nd': 'niedziela'}
 # firmware state numbers (STATE_NAMES in main.cpp); the burner's own stName wins when present
@@ -117,6 +126,24 @@ class BurnerConfig(BaseModel):
         return data
 
 
+class Plan(BaseModel):
+    """What JARVIS still has to do with the burner; survives a restart."""
+    model_config = ConfigDict(extra='forbid')
+    settled: float | None = None        # the schedule is done up to this moment
+    until: float | None = None          # heating for a while ends here…; 0: a person switched off and it is not known to have worked
+    after_on: bool = False              # …and then: off, or back to after_target
+    after_target: float | None = None
+    paused_until: float | None = None   # no scheduled start before this moment
+
+
+class BurnerSilent(HTTPException):
+    """No answer. ``unsure``: the command may have arrived all the same."""
+
+    def __init__(self, detail, unsure):
+        super().__init__(502, detail)
+        self.unsure = unsure
+
+
 # ------------------------------------------------------------------------------------------------ storage
 
 def install(c):
@@ -140,6 +167,19 @@ def load(c):
         return BurnerConfig(), row[1]
 
 
+def load_plan(c):
+    row = c.execute("SELECT value FROM device_config WHERE id='burner_plan'").fetchone()
+    try:
+        return Plan.model_validate(json.loads(row[0])) if row else Plan()
+    except (ValidationError, ValueError):
+        return Plan()
+
+
+def store_plan(c, plan):
+    c.execute('INSERT INTO device_config VALUES(?,?,1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,revision=revision+1,updated=excluded.updated',
+              ('burner_plan', plan.model_dump_json(), time.time()))
+
+
 def save(c, incoming, expected_revision):
     stored, revision = load(c)
     if expected_revision != revision:
@@ -156,6 +196,9 @@ def save(c, incoming, expected_revision):
         raise HTTPException(422, 'Invalid configuration: ' + detail) from None
     if config.enabled and config.ready():
         raise HTTPException(422, 'Uzupełnij przed włączeniem: ' + ', '.join(config.ready()))
+    if (config.enabled, config.schedule_enabled, config.schedule) != (stored.enabled, stored.schedule_enabled, stored.schedule):
+        plan = load_plan(c)  # a new schedule starts from now; nothing of the old one is made up for
+        store_plan(c, plan.model_copy(update={'settled': None}) if config.enabled else Plan(paused_until=plan.paused_until))
     revision += 1
     c.execute("UPDATE device_config SET value=?,revision=?,updated=? WHERE id='burner'", (config.model_dump_json(), revision, time.time()))
     return config, revision
@@ -289,7 +332,7 @@ async def send_heat(config: BurnerConfig, on: bool, target=None, ramp=None, tran
         async with httpx.AsyncClient(timeout=httpx.Timeout(5.0), transport=transport, follow_redirects=False) as client:
             response = await client.post(config.url + '/api/heat', json=body, headers={'Authorization': 'Bearer ' + config.token})
     except httpx.HTTPError as exc:
-        raise HTTPException(502, f'Palnik nie odpowiada ({config.url}): {type(exc).__name__}') from None
+        raise BurnerSilent(f'Palnik nie odpowiada ({config.url}): {type(exc).__name__}', not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))) from None
     if response.status_code in (401, 403):
         raise HTTPException(502, 'Palnik odrzucił token — wygeneruj go w panelu palnika (Ustawienia → JARVIS i dostęp) i wklej w JARVIS-ie')
     if response.status_code == 503:
@@ -324,36 +367,36 @@ def describe(state):
 
 # ------------------------------------------------------------------------------------------------ schedule
 
-def due_entries(config: BurnerConfig, now: datetime, applied: set, window=timedelta(minutes=3)):
-    """Schedule entries whose time passed within `window` today and were not applied yet (key: date+id)."""
+def passed_entries(config: BurnerConfig, since: float, now: float):
+    """Schedule entries with since < moment <= now, oldest first: [(moment, entry)]. Looks back a week."""
     if not config.enabled or not config.schedule_enabled:
         return []
-    local = now.astimezone(TZ)
-    today = DAYS[local.weekday()]
-    found = []
-    for entry in config.schedule:
-        if today not in entry.days:
-            continue
-        hour, minute = map(int, entry.time.split(':'))
-        moment = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        key = f'{local:%Y-%m-%d}:{entry.id}:{entry.time}'
-        if moment <= local < moment + window and key not in applied:
-            found.append((key, entry))
-    return found
+    local, found = datetime.fromtimestamp(now, TZ), []
+    for offset in range(8):
+        day = local - timedelta(days=offset)
+        for entry in config.schedule:
+            if DAYS[day.weekday()] in entry.days:
+                hour, minute = map(int, entry.time.split(':'))
+                moment = day.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
+                if since < moment <= now:
+                    found.append((moment, entry))
+    return sorted(found, key=lambda pair: (pair[0], not pair[1].on))  # at the same minute "off" is the last word
 
 
-def next_entry(config: BurnerConfig, now: datetime):
+def next_entry(config: BurnerConfig, now: datetime, paused_until=None):
     if not config.schedule_enabled or not config.schedule:
         return None
     local = now.astimezone(TZ)
     best = None
-    for offset in range(8):
+    for offset in range(8 + (PAUSE_DAYS if paused_until is not None else 0)):
         day = local + timedelta(days=offset)
         for entry in config.schedule:
             if DAYS[day.weekday()] not in entry.days:
                 continue
             hour, minute = map(int, entry.time.split(':'))
             moment = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if entry.on and paused_until is not None and moment.timestamp() < paused_until:
+                continue
             if moment > local and (best is None or moment < best[0]):
                 best = (moment, entry)
         if best:
@@ -373,18 +416,23 @@ class Monitor:
     The burner works on its own: JARVIS being down or slow never stops heating or its safety logic.
     """
 
-    def __init__(self, c_factory, audit, transport=None, clock=time.time, sleep=asyncio.sleep):
+    def __init__(self, c_factory, audit, transport=None, clock=time.time, sleep=asyncio.sleep, clock_trusted=host.clock_trusted):
         self.db = c_factory
         self.audit = audit
         self.transport = transport
         self.clock = clock
+        self.clock_trusted = clock_trusted
+        self.clock_told = False
+        self.clock_waiting = None  # since when, by a clock that never jumps
         self.sleep = sleep
         self.state = None
         self.last_ok = None
         self.last_error = ''
         self.offline_alarm = False
         self.last_point = 0.0
-        self.applied = set()
+        self.failed = None         # the last thing that did not work, to tell about it once
+        self.lock = asyncio.Lock()  # one command at a time, together with its plan
+        self.on_alarm = None  # (title, message) → notification; must return at once
         self.task = None
         self.wake = asyncio.Event()
 
@@ -392,11 +440,20 @@ class Monitor:
         now = self.clock()
         stale = self.last_ok is None or now - self.last_ok > max(3 * config.poll_seconds, 30)
         with self.db() as c:
-            alarms = open_alarms(c)
+            alarms, plan = open_alarms(c), load_plan(c)
+        paused = plan.paused_until if plan.paused_until is not None and plan.paused_until > now else None
         return {'configured': config.enabled and not config.ready(), 'name': config.name, 'online': not stale and self.state is not None,
                 'last_seen': self.last_ok, 'error': self.last_error, 'state': self.state, 'alarms': alarms,
                 'summary': describe(self.state if not stale else None),
-                'next_schedule': next_entry(config, datetime.fromtimestamp(now, TZ))}
+                'next_schedule': next_entry(config, datetime.fromtimestamp(now, TZ), paused), 'paused_until': paused,
+                'timer': {'until': plan.until, 'after_target': plan.after_target if plan.after_on else None} if plan.until else None}
+
+    def _alarm(self, title, message):
+        if self.on_alarm is not None:
+            try:
+                self.on_alarm(title, message)
+            except Exception as exc:  # noqa: BLE001 - a notification problem must not stop the monitor
+                log.warning('Burner notification failed: %s', type(exc).__name__)
 
     async def poll_once(self, config: BurnerConfig):
         now = self.clock()
@@ -406,11 +463,13 @@ class Monitor:
             self.last_error = str(exc.detail)
             if not self.offline_alarm and self.last_ok is not None and now - self.last_ok >= config.offline_alarm_seconds:
                 self.offline_alarm = True
+                message = (f'Brak kontaktu z palnikiem od {round((now - self.last_ok) / 60)} min '
+                           '(palnik dalej pracuje sam według ostatniej nastawy)')
                 with self.db() as c:
-                    add_event(c, 'brak_kontaktu', f'Brak kontaktu z palnikiem od {round((now - self.last_ok) / 60)} min '
-                              '(palnik dalej pracuje sam według ostatniej nastawy)', now=now)
+                    add_event(c, 'brak_kontaktu', message, now=now)
+                self._alarm('Ogrzewanie: brak kontaktu', message)
             return None
-        previous = self.state
+        previous, fault = self.state, None
         self.state, self.last_ok, self.last_error = state, now, ''
         with self.db() as c:
             if self.offline_alarm:
@@ -420,30 +479,166 @@ class Monitor:
             if state['state'] == FAULT_STATE and (previous is None or previous['state'] != FAULT_STATE):
                 add_event(c, 'awaria', 'Awaria palnika: ' + state['fault'], now=now)
                 self.audit(c, 'burner.fault', {'fault': state['fault']})
+                fault = 'Awaria palnika: ' + state['fault'] + '. Kasowanie tylko na panelu palnika.'
             elif previous is not None and previous['state'] == FAULT_STATE and state['state'] != FAULT_STATE:
                 add_event(c, 'awaria_skasowana', 'Awaria skasowana na panelu palnika', now=now)
                 c.execute("UPDATE burner_events SET acknowledged=1 WHERE kind='awaria' AND acknowledged=0")
             if now - self.last_point >= HISTORY_EVERY:
                 store_point(c, state, now)
                 self.last_point = now
+        if fault:
+            self._alarm('Awaria palnika', fault)
         return state
 
+    def online(self, config, now):
+        return self.state is not None and self.last_ok is not None and now - self.last_ok <= max(3 * config.poll_seconds, 30)
+
+    def _store(self, plan):
+        with self.db() as c:
+            store_plan(c, plan)
+
+    def plan(self):
+        with self.db() as c:
+            return load_plan(c)
+
+    async def command(self, config: BurnerConfig, on, target=None, ramp=None, minutes=None):
+        """A command of a person. It replaces whatever the schedule has not done yet. With ``minutes`` the burner goes back
+        afterwards to what it did before: off, or the earlier temperature."""
+        async with self.lock:
+            if not config.enabled or config.ready():
+                raise HTTPException(503, 'Palnik nie jest skonfigurowany w JARVIS-ie')
+            now, trusted, old = self.clock(), self.clock_trusted(), self.plan()
+            plan = Plan(settled=now if trusted else None, paused_until=old.paused_until)
+            if on and minutes is not None:
+                if isinstance(minutes, bool) or not isinstance(minutes, int) or not TIMER_MIN <= minutes <= TIMER_MAX:
+                    raise HTTPException(422, f'Czas grzania: od {TIMER_MIN} minut do {TIMER_MAX // 60} godzin')
+                if not trusted:
+                    raise HTTPException(503, 'Zegar JARVIS-a nie jest jeszcze ustawiony z sieci, więc nie odmierzę czasu. Spróbuj za chwilę')
+                if old.until is not None and now < old.until:
+                    plan.after_on, plan.after_target = old.after_on, old.after_target
+                else:
+                    state = await read_state(config, self.transport)
+                    plan.after_on = state['armed'] and not state['fault'] and state['target'] is not None
+                    plan.after_target = check_target(min(TARGET_MAX, max(TARGET_MIN, state['target']))) if plan.after_on else None
+                plan.until = now + minutes * 60
+            # First: heating without the end written down could go on for days, and so could "off" lost by a restart half-way.
+            self._store(plan if on else plan.model_copy(update={'until': 0.0}))
+            try:
+                sent = await send_heat(config, on, target, ramp, self.transport)
+            except HTTPException as exc:
+                if not getattr(exc, 'unsure', False):
+                    self._store(old)
+                raise  # otherwise nobody knows whether it arrived: what was written down stays
+            if not on:
+                self._store(plan)
+            return sent, plan
+
+    def pause(self, until):
+        """No heating from the schedule before ``until`` (None: works again). Switching off still works."""
+        plan = self.plan()
+        plan.paused_until = until
+        self._store(plan)
+
     async def run_schedule(self, config: BurnerConfig):
-        now = datetime.fromtimestamp(self.clock(), TZ)
-        for key, entry in due_entries(config, now, self.applied):
-            self.applied.add(key)
+        if not self.clock_trusted():  # after a power cut the hour may be wrong by days: do not light a burner by it
+            async with self.lock:
+                if (plan := self.plan()).until == 0:  # "off" said by a person needs no clock
+                    await self._timer(config, plan, self.clock())
+            self.clock_waiting = self.clock_waiting or time.monotonic()
+            waiting = config.schedule_enabled and config.schedule or self.plan().until is not None
+            if waiting and not self.clock_told and time.monotonic() - self.clock_waiting > CLOCK_PATIENCE:
+                self.clock_told = True
+                with self.db() as c:
+                    add_event(c, 'zegar', 'Harmonogram czeka: zegar JARVIS-a nie jest jeszcze ustawiony z sieci', 'harmonogram')
+            return
+        self.clock_waiting = None
+        if self.clock_told:
+            self.clock_told = False
+            with self.db() as c:
+                add_event(c, 'zegar', 'Zegar ustawiony, harmonogram działa', 'harmonogram')
+        async with self.lock:
+            now, plan = self.clock(), self.plan()
+            if plan.settled is None or plan.settled > now:  # new schedule, or a time written down by a wrong clock
+                plan.settled = now - WINDOW
+                self._store(plan)
+            if not await self._entry(config, plan, now):
+                await self._timer(config, plan, now)
+
+    def _tell(self, kind, message, now, audit=None):
+        with self.db() as c:
+            add_event(c, kind, message, 'harmonogram', now=now)
+            if audit:
+                self.audit(c, 'burner.schedule', audit)
+        if kind == 'blad':
+            self._alarm('Harmonogram ogrzewania', message)
+
+    async def _entry(self, config, plan, now):
+        """Do what the schedule asks for. True: something was due, also when it did not work and will be repeated."""
+        passed = passed_entries(config, plan.settled, now)
+        if not passed:
+            return False
+        due = [(moment, entry) for moment, entry in passed if not (entry.on and plan.paused_until is not None and moment < plan.paused_until)]
+        if not due:
+            plan.settled = passed[-1][0]
+            self._store(plan)
+            return False
+        moment, entry = due[-1]  # the earlier ones no longer matter
+        late = now - moment
+        if plan.until is not None and now < plan.until:  # somebody asked for heat until an hour: his wish first
+            plan.settled, plan.after_on, plan.after_target = moment, entry.on, entry.target if entry.on else None
+            self._store(plan)
+            self._tell('harmonogram', f'Harmonogram {entry.time} poczeka do końca grzania na czas', now)
+            return True
+        if entry.on and late >= WINDOW and any(not e.on for _, e in due):  # an earlier "off" never got through
+            if not self.online(config, now):
+                return False  # only with its state known can it be told whether the burner still heats since then
+            if self.state['armed']:  # it does, and by now the schedule wants heat: correct it, nothing gets lit
+                return await self._send_entry(config, plan, now, moment, entry, ' (palnik grzał dalej, bo wcześniejsze wyłączenie nie doszło)')
+        if entry.on and late >= WINDOW:  # nobody expects a burner to light up at some other hour
+            plan.settled = moment
+            self._store(plan)
+            self._tell('blad', f'Harmonogram {entry.time} pominięty: nie udało się włączyć ogrzewania o tej porze', now)
+            return False
+        return await self._send_entry(config, plan, now, moment, entry, ' z opóźnieniem' if late >= WINDOW else '')
+
+    async def _send_entry(self, config, plan, now, moment, entry, remark):
+        audit, late = {'entry': entry.id, 'on': entry.on}, now - moment
+        if not (not entry.on and late >= WINDOW and self.online(config, now) and not self.state['armed'] and not self.state['running']):
             try:
                 await send_heat(config, entry.on, entry.target if entry.on else None, entry.ramp, self.transport)
-                message = (f'Harmonogram {entry.time}: ogrzewanie do {entry.target:.1f} °C'.replace('.', ',') if entry.on
-                           else f'Harmonogram {entry.time}: ogrzewanie wyłączone')
-                kind = 'harmonogram'
             except HTTPException as exc:
-                message, kind = f'Harmonogram {entry.time} nie wykonany: {exc.detail}', 'blad'
-            with self.db() as c:
-                add_event(c, kind, message, 'harmonogram')
-                self.audit(c, 'burner.schedule', {'entry': entry.id, 'on': entry.on, 'ok': kind == 'harmonogram'})
-        today = f'{now:%Y-%m-%d}'
-        self.applied = {key for key in self.applied if key.startswith(today)}
+                if (moment, entry.id) != self.failed:  # told once, repeated with every poll
+                    self.failed = (moment, entry.id)
+                    self._tell('blad', f'Harmonogram {entry.time} nie wykonany: {exc.detail}. ' + ('Próbuję dalej.' if entry.on else 'Będę wyłączać do skutku.'),
+                               now, {**audit, 'ok': False})
+                return True
+            message = f'Harmonogram {entry.time}: ogrzewanie do {entry.target:.1f} °C'.replace('.', ',') if entry.on else f'Harmonogram {entry.time}: ogrzewanie wyłączone'
+            self._tell('harmonogram', message + remark, now, {**audit, 'ok': True})
+        self._store(Plan(settled=moment, paused_until=plan.paused_until))
+        return True
+
+    async def _timer(self, config, plan, now):
+        if plan.until is None or now < plan.until:
+            return
+        message = 'Koniec grzania na czas: ' + (f'z powrotem {plan.after_target:.1f} °C'.replace('.', ',') if plan.after_on else 'ogrzewanie wyłączone')
+        if plan.until == 0:
+            message = 'Ogrzewanie wyłączone (ponowione polecenie)'
+        try:
+            if plan.after_on:
+                state = await read_state(config, self.transport)
+                if state['armed']:
+                    await send_heat(config, True, plan.after_target, None, self.transport)
+                else:  # switched off on the burner meanwhile: going back must not light it again
+                    message = 'Koniec grzania na czas: ogrzewanie było już wyłączone'
+            else:
+                await send_heat(config, False, transport=self.transport)
+        except HTTPException as exc:
+            if plan.until != self.failed:
+                self.failed = plan.until
+                self._tell('blad', f"{'Wyłączenie' if plan.until == 0 else 'Koniec grzania na czas'}: palnik nie przyjął polecenia. {exc.detail}. Próbuję do skutku.", now)
+            return
+        self._store(Plan(settled=plan.settled, paused_until=plan.paused_until))
+        self._tell('harmonogram', message, now)
 
     async def loop(self, load_config):
         while True:
