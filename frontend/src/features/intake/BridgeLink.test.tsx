@@ -52,6 +52,12 @@ describe('Intake waiting for the button', () => {
     expect(sent()).toEqual(['/api/v1/intake/questions/op-1', expect.objectContaining({ method: 'POST', body: JSON.stringify({ save }) })])
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
   })
+  it.each([[{ saved: true, order_number: 42, message: null, items: [] }, /Zlecenie nr 42/], [{ saved: null, order_number: null, message: 'Nie wiadomo, czy poprzednie przyjęcie się zapisało.', items: [] }, /^Nie wiadomo/]])('a refusal that came too late does not claim that nothing was saved', async (result, text) => {
+    answer({ items: [{ id: 'op-1', text: 'Klient: Jan. Zapisać?' }] }); show()
+    const button = await screen.findByRole('button', { name: 'Nie zapisuj' })
+    answer(result); fireEvent.click(button)
+    expect(await screen.findByRole('status')).toHaveTextContent(text)
+  })
   it('does not claim that nothing was saved when the answer got lost', async () => {
     answer({ items: [{ id: 'op-1', text: 'Klient: Jan. Zapisać?' }] }); show()
     const button = await screen.findByRole('button', { name: 'Zapisz w AutoLogice' })

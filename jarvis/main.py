@@ -211,9 +211,11 @@ def create_app(db_path=None, api_key=None):
         await asyncio.to_thread(told)
         alive=asyncio.create_task(host.watchdog())
         app.state.reporter.start()
+        await app.state.bridge_link.resume()  # an approval given in AutoLogika while JARVIS was off
         try:yield
         finally:
             alive.cancel()
+            await app.state.bridge_link.stop()
             await app.state.reporter.stop()
             if heating is not None: await heating.stop()
             await app.state.notifier.stop()
@@ -449,7 +451,7 @@ def create_app(db_path=None, api_key=None):
         def note():
             with db() as c: audit(c, 'intake.answered_in_panel', {'operation_id': question, 'save': body.save, 'saved': saved})
         await run_in_threadpool(note)
-        return {'saved': saved, 'order_number': result.get('numer_zlecenia'), 'message': result.get('blad') or (None if saved or not body.save else result.get('pytanie')),
+        return {'saved': saved, 'order_number': result.get('numer_zlecenia'), 'message': result.get('blad') or (None if saved or result.get('etap') == 'odwolane' else result.get('pytanie')),
                 'items': app.state.bridge_link.questions()}
 
     @api.get('/bridge/link', dependencies=[Depends(auth)])

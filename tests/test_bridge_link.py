@@ -35,6 +35,11 @@ def error(code):
     return {'code': code, 'message': 'x', 'request_id': '33333333-3333-4333-8333-333333333333', 'retryable': False}
 
 
+@pytest.fixture(autouse=True)
+def nothing_in_the_background(monkeypatch):
+    monkeypatch.setattr(bridge_link, 'POLL_SECONDS', 600)  # a test that needs the background sets its own pace
+
+
 @pytest.fixture
 def autologika(tmp_path):
     key = ec.generate_private_key(ec.SECP256R1())
@@ -175,6 +180,78 @@ def test_after_disconnecting_nothing_can_be_signed(client, autologika):
         intake.sign(None, 't', 'panel', time.time() + 60)
 
 
+def until(ready):
+    for _ in range(100):
+        if ready():
+            return
+        time.sleep(0.05)
+    assert ready()
+
+
+def test_the_approval_is_collected_with_the_settings_closed(client, autologika, monkeypatch):
+    monkeypatch.setattr(bridge_link, 'POLL_SECONDS', 0.05)
+    assert start(client, code(autologika)).json()['state'] == 'waiting'
+    autologika.replies['/pair'] = (200, PAIRED)
+    until(lambda: stored(client)['state'] == 'paired')
+
+
+def test_the_wait_goes_on_after_a_restart_and_stops_when_cancelled(client, autologika, monkeypatch, tmp_path):
+    monkeypatch.setattr(bridge_link, 'POLL_SECONDS', 0.05)
+    start(client, code(autologika))
+    row = stored(client)
+    client.delete('/api/v1/bridge/link', headers=HEAD)
+    time.sleep(0.3)
+    before = len(autologika.seen)
+    time.sleep(0.3)
+    assert len(autologika.seen) == before and stored(client) is None
+    app = create_app(tmp_path / 'again.db', KEY)
+    app.state.bridge_link._save(row)
+    autologika.replies['/pair'] = (200, PAIRED)
+    with TestClient(app, base_url='http://127.0.0.1:17321') as again:
+        until(lambda: stored(again)['state'] == 'paired')
+
+
+def test_an_approval_missed_for_longer_than_the_code_lives_still_counts(client, autologika):
+    start(client, code(autologika))
+    row = stored(client)
+    client.app.state.bridge_link._save({**row, 'until': time.time() - 3600})
+    autologika.replies['/pair'] = (401, error('UNAUTHENTICATED'))
+    assert status(client)['state'] == 'paired' and stored(client)['principal_id'] == 'jarvis_1' and 'code' not in stored(client)
+    assert autologika.seen[-1][0] == '/bridge/v1/pairing' and autologika.seen[-1][2] == 'Bearer ' + row['device_key']
+
+
+@pytest.mark.parametrize('reply', ['UNAVAILABLE', 'RECOVERY_REQUIRED', 'BRIDGE_DISABLED'])
+def test_no_clear_answer_never_ends_the_wait(client, autologika, reply):
+    start(client, code(autologika))
+    client.app.state.bridge_link._save({**stored(client), 'until': time.time() - 3600})
+    autologika.replies['/pair'] = (503, error(reply))
+    seen = status(client)
+    assert seen['state'] == 'waiting' and 'Anuluj' in seen['problem']
+    autologika.replies['/pair'] = autologika.replies['/pairing'] = (401, error('UNAUTHENTICATED'))
+    assert 'wygasł' in status(client)['problem'] and stored(client) is None
+
+
+def test_addresses_outside_the_private_network_are_skipped(client, autologika):
+    assert start(client, code(autologika, a=['https://8.8.8.8:8788', autologika.origin])).json()['state'] == 'waiting'
+    assert stored(client)['urls'] == [autologika.origin]
+
+
+def test_disconnecting_also_stops_the_open_conversation(client, autologika):
+    pair(client, autologika)
+    intake = client.app.state.intake_factory('s')
+    asyncio.run(intake.client.connect())
+    client.delete('/api/v1/bridge/link', headers=HEAD)
+    before = len(autologika.seen)
+    for read in (lambda: intake.client.search_customers('name', 'Jan'), intake.client.connect):
+        with pytest.raises(BridgeError) as refused:
+            asyncio.run(read())
+        assert refused.value.code == 'UNAUTHENTICATED'
+    assert len(autologika.seen) == before
+    pair(client, autologika)
+    with pytest.raises(BridgeError):  # a new pairing does not wake the old conversation
+        asyncio.run(intake.client.connect())
+
+
 # ------------------------------------------------------------------ the panel is the only place that saves, unless AutoLogika allows voice
 
 def conversation(tmp_path, steps, *, channels=('panel',), inside=None):
@@ -230,3 +307,64 @@ def test_with_voice_allowed_a_spoken_yes_saves_and_no_question_stays(tmp_path):
         assert server.saved() == 1 and talk.signed[0][2] == 'voice'
         assert client.get('/api/v1/intake/questions', headers=HEAD).json() == {'items': []}
     conversation(tmp_path, [[DATA], [END, YES, SAVE], [END]], channels=('panel', 'voice'), inside=inside)
+
+
+def test_refusing_while_the_save_is_on_its_way_tells_the_truth(tmp_path):
+    def inside(client, server, talk):
+        link = client.app.state.bridge_link
+        [question] = link.questions()
+
+        async def both():
+            started, commit = asyncio.Event(), talk.intake.client.commit
+
+            async def slow(*args):
+                started.set()
+                await asyncio.sleep(0.05)
+                return await commit(*args)
+            talk.intake.client.commit = slow
+            save = asyncio.ensure_future(link.answer(question['id'], True))
+            await asyncio.wait_for(started.wait(), 5)
+            return await asyncio.gather(save, link.answer(question['id'], False))
+        saved, refused = client.portal.call(both)
+        assert server.saved() == 1 and saved['zapisano_w_autologice'] is True
+        assert refused['zapisano_w_autologice'] is True and refused['numer_zlecenia'] == saved['numer_zlecenia']
+    conversation(tmp_path, [[DATA], [END]], inside=inside)
+
+
+def test_refusing_an_old_question_leaves_a_newer_one_alone(tmp_path):
+    def inside(client, server, talk):
+        old = talk.intake.question
+
+        async def later():
+            async with talk.intake.lock:  # new data arrives while the refusal waits for its turn
+                refusal = asyncio.ensure_future(client.app.state.bridge_link.answer(old, False))
+                await asyncio.sleep(0.05)
+                talk.intake.preview = None
+                talk.intake.draft.fields['usterka'] = 'nowa usterka'
+                await talk.intake._next()
+            return await refusal
+        assert client.portal.call(later) is None
+        assert talk.intake.question not in (None, old) and talk.intake.draft.fields['usterka'] == 'nowa usterka'
+    conversation(tmp_path, [[DATA], [END]], inside=inside)
+
+
+def test_a_question_disappears_with_the_link_and_the_button_does_not_crash(tmp_path):
+    def inside(client, server, talk):
+        [question] = client.get('/api/v1/intake/questions', headers=HEAD).json()['items']
+        answer = lambda: client.post('/api/v1/intake/questions/' + question['id'], json={'save': True}, headers=HEAD)
+
+        def refuse(*args):
+            raise BridgeError('UNAUTHENTICATED')
+        talk.intake.sign, sign = refuse, talk.intake.sign
+        told = answer()
+        assert told.status_code == 200 and told.json()['saved'] is False and 'klucza' in told.json()['message'] and server.saved() == 0
+        talk.intake.sign = sign
+    conversation(tmp_path, [[DATA], [END]], inside=inside)
+
+    def gone(client, server, talk):
+        [question] = client.get('/api/v1/intake/questions', headers=HEAD).json()['items']
+        client.delete('/api/v1/bridge/link', headers=HEAD)
+        assert client.get('/api/v1/intake/questions', headers=HEAD).json() == {'items': []}
+        assert client.post('/api/v1/intake/questions/' + question['id'], json={'save': True}, headers=HEAD).status_code == 404 and server.saved() == 0
+    (tmp_path / 'b').mkdir()
+    conversation(tmp_path / 'b', [[DATA], [END]], inside=gone)

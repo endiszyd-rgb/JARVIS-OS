@@ -189,8 +189,13 @@ class Intake:
                 return self._with_earlier({**self.last, 'uwaga': 'To przyjęcie jest już zapisane. Nie zapisano go drugi raz.'})
         return await self.update()
 
-    async def cancel(self):
+    async def cancel(self, question=None):
+        """``question``: the owner refused this one in the panel. None when it is no longer the open one, so a newer dictation stays;
+        if it was saved while the refusal waited, the answer says so."""
         async with self.lock:
+            if question is not None and self.question != question:
+                why, result = self.journal.settled.get(question, (None, None))
+                return result if why == 'saved' else None
             blocked = await self._unsettled()
             if not blocked:
                 self._reset()
@@ -474,7 +479,10 @@ class Intake:
                 return self._waiting('not_saved')  # another conversation has just sent its own
             sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
             earlier = self.mine == sent
-            proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
+            try:
+                proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
+            except BridgeError as exc:  # disconnected during the conversation: nothing is signed or sent
+                return self._refused(exc)
             self.journal.add(sent)  # before anything is sent; if this fails, nothing is sent
             self.mine = sent
             try:

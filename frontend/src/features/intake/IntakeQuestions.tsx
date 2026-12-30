@@ -30,7 +30,7 @@ export function IntakeQuestions({ credential, onUnauthorized }: { credential: st
     try {
       const result = await apiRequest(`${PATH}/${id}`, new AbortController().signal, credential, { method: 'POST', body: { save }, timeoutMs: 40000 }) as Answer
       setItems(result.items)
-      setMessage(result.saved ? `Zapisano w AutoLogice. Zlecenie nr ${String(result.order_number)}.` : save ? result.message ?? 'Nie zapisano.' : 'Odrzucono, nic nie zapisano.')
+      setMessage(result.saved ? `Zapisano w AutoLogice. Zlecenie nr ${String(result.order_number)}.` : result.message ?? (save ? 'Nie zapisano.' : 'Odrzucono, nic nie zapisano.'))
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) unauthorized.current()
       else setMessage(failure instanceof ApiError && failure.status === 404 && failure.detail ? failure.detail : 'Nie wiadomo, czy się zapisało. Sprawdź w AutoLogice, zanim przyjmiesz to auto drugi raz.')

@@ -33,6 +33,7 @@ from .intake_flow import Intake
 ROW = 'bridge_link'
 PREFIX = 'JARVIS1-'
 CODE_SECONDS = 600
+POLL_SECONDS = 3      # how often the owner's decision is collected while the code works; later once a minute
 SHARED = ipaddress.ip_network('100.64.0.0/10')  # Tailscale
 
 
@@ -76,10 +77,11 @@ def read_text(text):
         body = text[len(PREFIX):]
         data = json.loads(base64.b64decode(body + '=' * (-len(body) % 4), altchars=b'-_', validate=True))
         urls, fingerprint, code = data['a'], data['f'], data['c']
-        good = (isinstance(urls, list) and 0 < len(urls) <= 6 and all(isinstance(u, str) and _local(u) for u in urls)
+        good = (isinstance(urls, list) and 0 < len(urls) <= 6 and all(isinstance(u, str) for u in urls)
                 and isinstance(fingerprint, str) and len(fingerprint) == 64 and isinstance(code, str) and 16 <= len(code) <= 64 and code.isascii())
         bytes.fromhex(fingerprint)
-        if not good:
+        urls = [u for u in urls if _local(u)] if good else []  # a public address of that computer is never contacted
+        if not urls:
             raise ValueError
     except (ValueError, KeyError, TypeError, binascii.Error, RecursionError):
         raise LinkError('To nie jest kod z AutoLogiki. Skopiuj go tam jeszcze raz w całości.') from None
@@ -111,6 +113,12 @@ class LinkedClient(BridgeClient):
     def __init__(self, link):
         super().__init__(link['urls'][0], link['device_key'], workshop_id=link['workshop_id'], provider_id=link['provider_id'], verify=pinned(link['certificate']))
         self.origins, self.principal_id, self.channels = link['urls'], link['principal_id'], tuple(link['channels'])
+        self.revoked = False  # the owner disconnected: a conversation still open reads nothing more
+
+    async def _send(self, *args, **more):
+        if self.revoked:
+            raise BridgeError('UNAUTHENTICATED')
+        return await super()._send(*args, **more)
 
     async def _answers(self, origin):
         parts = urlsplit(origin)
@@ -122,6 +130,8 @@ class LinkedClient(BridgeClient):
         return True
 
     async def connect(self):
+        if self.revoked:
+            raise BridgeError('UNAUTHENTICATED')
         for origin in self.origins:
             if len(self.origins) > 1 and not await self._answers(origin):
                 continue
@@ -145,6 +155,7 @@ class Link:
         self.db, self.journal, self.label, self.monotonic = db, journal, label, monotonic
         self.lock = asyncio.Lock()
         self.intakes = []    # conversations that may hold a question for the panel
+        self.collecting = None
 
     # ------------------------------------------------------------------ stored state
 
@@ -185,8 +196,9 @@ class Link:
             value = {'state': 'waiting', 'urls': [url, *(u for u in urls if u != url)], 'certificate': certificate, 'code': code, 'until': time.time() + CODE_SECONDS,
                      'kid': 'jarvis_' + uuid.uuid4().hex, 'device_key': device_key, 'check': _check(public, digest),
                      'signing_key': signing.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()}
-            answer = await self._ask(value)
-            return await self._settle(value, answer)
+            view = await self._settle(value, await self._ask(value))
+        self.collect()
+        return view
 
     async def _find(self, urls, fingerprint):
         other = False
@@ -224,17 +236,55 @@ class Link:
         await asyncio.to_thread(self._save, value)
         return self._view(value)
 
+    def collect(self):
+        """Wait for the owner's decision also with the settings closed."""
+        if self.collecting is None or self.collecting.done():
+            self.collecting = asyncio.create_task(self._collect())
+
+    async def resume(self):
+        """JARVIS starts: go on waiting only if a pairing was left open. Otherwise nothing touches the database later."""
+        if ((await asyncio.to_thread(self._load)) or {}).get('state') == 'waiting':
+            self.collect()
+
+    async def _collect(self):
+        late = False
+        while True:
+            await asyncio.sleep(60 if late else POLL_SECONDS)
+            try:
+                value = await asyncio.to_thread(self._load)
+                if value is None or value['state'] == 'paired' or (await self.status())['state'] != 'waiting':
+                    return
+                late = time.time() > value['until']
+            except Exception:  # e.g. a busy database: the next round tries again
+                late = True
+
+    async def stop(self):
+        if self.collecting is not None:
+            self.collecting.cancel()
+            await asyncio.gather(self.collecting, return_exceptions=True)
+
+    async def _ask_again(self, value):
+        """The code no longer works, but the owner may have accepted this device earlier: then its key already does."""
+        try:
+            return await self._ask(value)
+        except BridgeError as exc:
+            if exc.code != 'UNAUTHENTICATED':
+                raise
+        client = BridgeClient(value['urls'][0], value['device_key'], verify=pinned(value['certificate']))
+        return (await client._call('GET', '/pairing', Paired, bound=False))[0]
+
     async def status(self):
-        """While the owner has not accepted yet, every look at the settings asks AutoLogika again."""
+        """While the owner has not accepted yet, every look asks AutoLogika again. Only its clear "no" ends the wait."""
         async with self.lock:
             value = await asyncio.to_thread(self._load)
             if value is None or value['state'] == 'paired':
                 return self._view(value)
             try:
-                return await self._settle(value, await self._ask(value))
+                return await self._settle(value, await self._ask_again(value))
             except BridgeError as exc:
-                if exc.code in ('UNREACHABLE', 'INVALID_RESPONSE', 'RATE_LIMITED', 'UNAVAILABLE') and time.time() < value['until']:
-                    return self._view(value, problem='AutoLogika chwilowo nie odpowiada.')
+                if exc.code not in ('UNAUTHENTICATED', 'FORBIDDEN', 'IDENTITY_CONFLICT', 'INVALID_INPUT'):
+                    return self._view(value, problem='AutoLogika chwilowo nie odpowiada.' if time.time() < value['until']
+                                      else 'AutoLogika nie odpowiada. Jeśli połączenie anulowano, kliknij „Anuluj” i skopiuj nowy kod.')
                 await asyncio.to_thread(self._save, None)
                 return self._view(None, problem='AutoLogika odrzuciła to urządzenie.' if exc.code == 'FORBIDDEN' else 'Kod wygasł albo połączenie anulowano w AutoLogice. Skopiuj nowy kod.')
 
@@ -254,6 +304,9 @@ class Link:
 
     async def forget(self):
         async with self.lock:
+            for intake in self.intakes:
+                intake.client.revoked = True
+                intake.preview = None  # its question can no longer be answered
             await asyncio.to_thread(self._save, None)
         return self._view(None)
 
@@ -292,4 +345,4 @@ class Link:
         intake = next((i for i in self.intakes if not i.closed and i.open_text and i.question == question), None)
         if intake is None:
             return None
-        return await (intake.confirm(question, 'panel_' + uuid.uuid4().hex, 'panel') if save else intake.cancel())
+        return await (intake.confirm(question, 'panel_' + uuid.uuid4().hex, 'panel') if save else intake.cancel(question))
