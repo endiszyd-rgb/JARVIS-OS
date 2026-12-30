@@ -1632,7 +1632,7 @@ def create_app(db_path=None, api_key=None):
 
     app.state.intake_parking=intake_draft.Parking()
     app.state.intake_journal=intake_journal.StoredJournal(db)
-    app.state.bridge_link=bridge_link.Link(db,app.state.intake_journal)
+    app.state.bridge_link=bridge_link.Link(db,app.state.intake_journal,Path(dbfile).with_suffix('.link-key'))
     app.state.intake_factory=app.state.bridge_link.intake   # (session id) -> intake_flow.Intake for one conversation; None until AutoLogika is paired
     def live_tools(key,pointer,intake=None):
         def changed(turn):

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 
@@ -18,7 +19,7 @@ from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 import pytest
 
-from jarvis import bridge_link
+from jarvis import bridge_link, sealed
 from jarvis.bridge import BridgeError
 from jarvis.main import create_app
 from tests.test_intake_flow import JAN, JEEP, SAID, Talk, Workshop
@@ -83,9 +84,14 @@ def client(tmp_path):
 
 
 def stored(client):
+    return client.app.state.bridge_link._load()
+
+
+def raw(client):
+    """What a person with only the database, or its backup, would see."""
     with contextlib.closing(sqlite3.connect(client.app.state.runtime_config.database_path)) as c:
         row = c.execute("SELECT value FROM device_config WHERE id='bridge_link'").fetchone()
-    return json.loads(row[0]) if row else None
+    return row and row[0]
 
 
 def start(client, text):
@@ -178,6 +184,55 @@ def test_after_disconnecting_nothing_can_be_signed(client, autologika):
     client.delete('/api/v1/bridge/link', headers=HEAD)
     with pytest.raises(BridgeError):
         intake.sign(None, 't', 'panel', time.time() + 60)
+
+
+KEYS = pytest.mark.parametrize('system', [pytest.param(True, marks=pytest.mark.skipif(sys.platform != 'win32', reason='Windows only')), False])
+
+
+@KEYS
+def test_the_database_alone_does_not_give_the_keys_away(client, autologika, monkeypatch, system):
+    monkeypatch.setattr(sealed, 'WINDOWS', system)
+    start(client, code(autologika))
+    link = stored(client)
+    for secret in (link['device_key'], link['signing_key'].splitlines()[1], link['code'], link['kid']):
+        assert secret not in raw(client)
+    autologika.replies['/pair'] = (200, PAIRED)
+    assert status(client)['state'] == 'paired'
+    link = stored(client)
+    assert link['device_key'] not in raw(client) and link['signing_key'].splitlines()[1] not in raw(client)
+    key_file = client.app.state.bridge_link.key_file
+    assert key_file.exists() is not system
+    if not system and sys.platform != 'win32':
+        assert key_file.stat().st_mode & 0o777 == 0o600
+
+
+@KEYS
+def test_a_database_moved_to_another_computer_asks_to_pair_again(client, autologika, monkeypatch, system):
+    monkeypatch.setattr(sealed, 'WINDOWS', system)
+    pair(client, autologika)
+    if system:
+        def refuse(*_):
+            raise OSError('another Windows account')
+        with monkeypatch.context() as other:
+            other.setattr(sealed, '_dpapi', refuse)
+            moved, intake = status(client), client.app.state.intake_factory('s')
+        assert status(client)['state'] == 'paired'  # a passing failure removes nothing
+    else:
+        client.app.state.bridge_link.key_file.unlink()
+        moved, intake = status(client), client.app.state.intake_factory('s')
+    assert moved['state'] == 'none' and 'połącz' in moved['problem'].lower() and intake is None
+    client.delete('/api/v1/bridge/link', headers=HEAD)
+    assert status(client) == {'state': 'none'}
+    pair(client, autologika)
+    assert client.app.state.intake_factory('s') is not None
+
+
+def test_keys_that_cannot_be_protected_are_not_stored(client, autologika, monkeypatch):
+    def refuse(*_):
+        raise OSError('disk full')
+    monkeypatch.setattr(sealed, 'seal', refuse)
+    answer = start(client, code(autologika))
+    assert answer.status_code == 409 and 'zabezpieczyć' in answer.json()['detail'] and raw(client) is None and autologika.seen == []
 
 
 def until(ready):

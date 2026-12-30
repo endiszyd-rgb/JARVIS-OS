@@ -6,7 +6,7 @@ code that works for 10 minutes. Rules:
 - both keys are made here. AutoLogika gets the public signing key and a hash of the device key, never the keys themselves;
 - AutoLogika answers "paired" only after the owner accepted this device there. The answer may be asked for again.
 
-One row in ``device_config``, removed when the owner disconnects. Keys and the code never appear in results, errors or logs.
+One encrypted row in ``device_config`` (see sealed.py), removed when the owner disconnects. Keys and the code never appear in results, errors or logs.
 """
 import asyncio
 import base64
@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import httpx
 from pydantic import Field, TypeAdapter, ValidationError
 
-from . import owner_proof
+from . import owner_proof, sealed
 from .bridge import CONTRACT, BridgeClient, BridgeError, ErrorBody, Ref, Strict
 from .intake_flow import Intake
 
@@ -150,31 +150,39 @@ class LinkedClient(BridgeClient):
 
 
 class Link:
-    def __init__(self, db, journal, *, label='JARVIS', monotonic=time.monotonic):
-        """``db()``: context manager with a connection, committed on success."""
-        self.db, self.journal, self.label, self.monotonic = db, journal, label, monotonic
+    def __init__(self, db, journal, key_file, *, label='JARVIS', monotonic=time.monotonic):
+        """``db()``: context manager with a connection, committed on success. ``key_file``: used where Windows does not protect the keys."""
+        self.db, self.journal, self.key_file, self.label, self.monotonic = db, journal, key_file, label, monotonic
         self.lock = asyncio.Lock()
         self.intakes = []    # conversations that may hold a question for the panel
         self.collecting = None
 
     # ------------------------------------------------------------------ stored state
 
-    def _load(self):
+    def _read(self):
+        """(link or None, whether a stored link cannot be read on this computer)"""
         with self.db() as c:
             row = c.execute('SELECT value FROM device_config WHERE id=?', (ROW,)).fetchone()
+        if row is None:
+            return None, False
         try:
-            value = json.loads(row[0]) if row else None
-        except ValueError:
-            return None
-        return value if isinstance(value, dict) and value.get('state') in ('waiting', 'paired') else None
+            value = json.loads(sealed.unseal(row[0], self.key_file))
+        except (OSError, ValueError):
+            return None, True
+        good = isinstance(value, dict) and value.get('state') in ('waiting', 'paired')
+        return (value, False) if good else (None, True)
+
+    def _load(self):
+        return self._read()[0]
 
     def _save(self, value):
+        text = None if value is None else sealed.seal(json.dumps(value), self.key_file)
         with self.db() as c:
             if value is None:
                 c.execute('DELETE FROM device_config WHERE id=?', (ROW,))
             else:
                 c.execute('INSERT INTO device_config VALUES(?,?,1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,revision=revision+1,updated=excluded.updated',
-                          (ROW, json.dumps(value), time.time()))
+                          (ROW, text, time.time()))
 
     @staticmethod
     def _view(value, **more):
@@ -196,6 +204,10 @@ class Link:
             value = {'state': 'waiting', 'urls': [url, *(u for u in urls if u != url)], 'certificate': certificate, 'code': code, 'until': time.time() + CODE_SECONDS,
                      'kid': 'jarvis_' + uuid.uuid4().hex, 'device_key': device_key, 'check': _check(public, digest),
                      'signing_key': signing.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()}
+            try:
+                await asyncio.to_thread(sealed.seal, json.dumps(value), self.key_file)  # before AutoLogika hears of a device that could not be kept
+            except OSError:
+                raise LinkError('Nie udało się zabezpieczyć kluczy połączenia na tym komputerze. Sprawdź wolne miejsce na dysku i spróbuj ponownie.') from None
             view = await self._settle(value, await self._ask(value))
         self.collect()
         return view
@@ -276,7 +288,10 @@ class Link:
     async def status(self):
         """While the owner has not accepted yet, every look asks AutoLogika again. Only its clear "no" ends the wait."""
         async with self.lock:
-            value = await asyncio.to_thread(self._load)
+            value, unreadable = await asyncio.to_thread(self._read)
+            if unreadable:
+                return self._view(None, problem='Nie mogę odczytać kluczy połączenia zapisanych na innym komputerze lub koncie. '
+                                                'Odłącz JARVIS-a w AutoLogice i połącz go od nowa.')
             if value is None or value['state'] == 'paired':
                 return self._view(value)
             try:

@@ -6,11 +6,12 @@
 - JARVIS sam odbiera zgodę z AutoLogiki, także przy zamkniętych ustawieniach i po ponownym uruchomieniu. Czekanie kończy dopiero wyraźna odmowa AutoLogiki albo „Anuluj”.
 - „Nie zapisuj” kliknięte, gdy zapis już trwa, pokazuje prawdziwy wynik zamiast „nic nie zapisano”.
 - Adresy spoza sieci prywatnej w kodzie są pomijane, zamiast unieważniać cały kod.
+- Klucze połączenia są w bazie zaszyfrowane, więc sama baza ani jej kopia nie wystarczą, by połączyć się z AutoLogiką. Na Windows szyfruje je system dla tego konta, na Raspberry i w Dockerze osobny plik `.link-key` obok bazy, którego kopie nie zawierają. Po przeniesieniu bazy na inny komputer albo odtworzeniu karty trzeba połączyć programy od nowa; panel to powie.
 - Gdy komputer z AutoLogiką zmieni adres na inny z tych, które były w kodzie, JARVIS sam go znajdzie. Przy zupełnie nowym adresie trzeba sparować ponownie.
 
-Wykonane kontrole: pytest **1710 PASS / 90 skip** na Windows, w pięciu równoległych częściach (`tests/test_bridge_link.py`, nowe), vitest 253, typecheck, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki i po zajętym porcie, odłączenie, drugie parowanie.
+Wykonane kontrole: pytest **1715 PASS / 90 skip** na Windows, w pięciu równoległych częściach (`tests/test_bridge_link.py`, nowe), vitest 253, typecheck, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki i po zajętym porcie, odłączenie, drugie parowanie.
 
-Ograniczenia: NOT_RUN przez zaporę między dwoma komputerami, na Raspberry, z prawdziwą bazą warsztatu, Gemini i Siri. Wymaga AutoLogiki z parowaniem (nie ma go w wydaniu 1.1.28). Klucze połączenia leżą w bazie JARVIS-a tak jak pozostałe ustawienia, więc są też w jej kopiach: kto ma kopię i dostęp do sieci warsztatu, może czytać klientów i zapisywać przyjęcia bez przycisku. Po zgubieniu kopii odłącz JARVIS-a w AutoLogice.
+Ograniczenia: NOT_RUN przez zaporę między dwoma komputerami, na Raspberry, z prawdziwą bazą warsztatu, Gemini i Siri. Wymaga AutoLogiki z parowaniem (nie ma go w wydaniu 1.1.28). Szyfrowanie kluczy nie chroni przed programem uruchomionym na tym samym koncie Windows ani przed kimś, kto ma całą kartę Raspberry. Po zgubieniu komputera albo karty odłącz JARVIS-a w AutoLogice.
 
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 

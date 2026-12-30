@@ -114,7 +114,7 @@ Dalej JARVIS robi to sam: co noc i po każdym podłączeniu tego pendrive'a. Kop
 
 **Po awarii karty:** wgraj system na nową kartę, włóż ten sam pendrive i uruchom `sudo ./install.sh`. Instalator sam odtworzy bazę, ustawienia i klucz właściciela. Tailscale trzeba włączyć od nowa (punkt 3).
 
-Kopia nie jest szyfrowana i zawiera klucze JARVIS-a. Trzymaj ten pendrive tak jak klucze do warsztatu.
+Kopia nie jest szyfrowana i zawiera klucze JARVIS-a. Trzymaj ten pendrive tak jak klucze do warsztatu. Wyjątek: klucze połączenia z AutoLogiką do przyjmowania aut są zaszyfrowane, więc po odtworzeniu karty połącz oba programy od nowa.
 
 ## Ograniczenia (0.24.0)
 
