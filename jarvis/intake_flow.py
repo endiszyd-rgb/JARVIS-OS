@@ -204,6 +204,22 @@ class Intake:
         """Identity of the open "Zapisać?"; a "tak" counts only for the question it answered."""
         return self.preview.operation_id if self.preview is not None else None
 
+    @property
+    def voice(self):
+        """Whether AutoLogika accepts a spoken "tak"; otherwise only the button in the panel saves."""
+        return 'voice' in getattr(self.client, 'channels', ('panel', 'voice'))
+
+    @property
+    def open_text(self):
+        """The open question word for word, or None when there is nothing to confirm (any more)."""
+        return bridge.spoken(self.preview.display) if self.preview is not None and self._left() > MIN_LEFT_SECONDS else None
+
+    async def finish(self):
+        """The conversation is over, but a question that only the panel can answer stays there until its preview expires."""
+        while not self.voice and self.open_text and not self.closed:
+            await asyncio.sleep(0.5)
+        await self.close()
+
     async def confirm(self, question, turn_id, channel):
         """The owner said "tak" to ``question``. A lost connection or a timeout of the caller does not stop the work half-way."""
         if self.closed:  # the draft already waits for another conversation

@@ -1,3 +1,14 @@
+## Niewydane — połączenie z AutoLogiką do przyjmowania aut, CL-106 (2026-12-30)
+
+- Ustawienia → AutoLogika → „Połączenie do przyjmowania aut”: wklejasz kod z AutoLogiki i zatwierdzasz tam urządzenie po porównaniu odcisku. Domyślnie nic nie jest połączone, a przyjmowanie aut głosem pozostaje wyłączone.
+- Przyjęcie zapisuje przycisk „Zapisz w AutoLogice” w panelu JARVIS-a. Pytanie zostaje w panelu także po końcu rozmowy, najwyżej 5 minut. Samo „tak” wystarcza dopiero po włączeniu tego w AutoLogice.
+- Połączenie jest szyfrowane i związane z certyfikatem z kodu. Klucze powstają w JARVIS-ie i go nie opuszczają. Po rozłączeniu JARVIS nie może już nic podpisać.
+- Gdy komputer z AutoLogiką zmieni adres na inny z tych, które były w kodzie, JARVIS sam go znajdzie. Przy zupełnie nowym adresie trzeba sparować ponownie.
+
+Wykonane kontrole: `pytest -q` **1699 PASS / 90 skip** na Windows (`tests/test_bridge_link.py`, nowe), vitest 251, typecheck, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki, odłączenie.
+
+Ograniczenia: NOT_RUN przez zaporę między dwoma komputerami, na Raspberry, z prawdziwą bazą warsztatu, Gemini i Siri. Wymaga AutoLogiki z parowaniem (nie ma go w wydaniu 1.1.28). Klucze połączenia leżą w bazie JARVIS-a tak jak pozostałe ustawienia, więc są też w jej kopiach.
+
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 
 - **Wieczorny** mówi, co zostało włączone, czy brama jest zamknięta i czy ogrzewanie jest wyłączone. Uspokajające „Sprawdzone: …” pojawia się tylko wtedy, gdy każde urządzenie odpowiedziało. Czego JARVIS nie wie, to nazywa.

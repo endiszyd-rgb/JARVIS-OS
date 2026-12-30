@@ -14,6 +14,7 @@ import { SwitchesSettings } from '../switches/SwitchesSettings'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
 import { ConnectionSettings } from '../workshop/TodayCard'
+import { BridgeLinkSettings } from '../intake/BridgeLinkSettings'
 import { decideSettings, proposeSettings, readCatalog, readSettings, sameSettings } from './api'
 import type { ModelCatalog, Settings, SettingsProposal } from './api'
 import './settings.css'
@@ -181,7 +182,7 @@ export function SettingsPanel(props: Props) {
         className={'settings-tab' + (tab === item.id ? ' is-active' : '')} onClick={() => choose(item.id)}><span aria-hidden="true">{item.icon}</span>{item.label}</button>)}</div>
     <section className="panel settings-tabpanel" id="settings-tabpanel" role="tabpanel" aria-labelledby={'settings-tab-' + tab}>
       {tab === 'gate' ? <GateSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
-        : tab === 'autologika' ? <ConnectionSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} onSaved={() => undefined} />
+        : tab === 'autologika' ? <><ConnectionSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} onSaved={() => undefined} /><BridgeLinkSettings credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
           : tab === 'cameras' ? <CameraSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
             : tab === 'voice' ? <><VoiceSettings key={props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <LiveSettings key={'live-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />

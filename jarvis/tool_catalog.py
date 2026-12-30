@@ -59,6 +59,7 @@ CATALOG = (
      'description': 'Przyjęcie auta do warsztatu w AutoLogice: nowe zlecenie z terminem diagnostyki. Akcja "dane": przekaż od razu wszystko, co właściciel właśnie podał '
                     'albo poprawił, i zadaj mu pytanie z wyniku. Gdy wynik ma wymaga_potwierdzenia, przeczytaj całe to pytanie słowo w słowo i czekaj na odpowiedź. '
                     'Gdy wynik ma odlozone_przyjecia, zapytaj raz, czy dokończyć któreś z nich. '
+                    'Gdy wynik ma potwierdzenie_w_panelu, przeczytaj całe pytanie słowo w słowo; zapisać może tylko przycisk w panelu, nie „tak”. '
                     'Akcja "zapisz": dopiero po jego „tak”. Mów „zapisane” tylko, gdy zapisano_w_autologice=true. Niczego nie dopowiadaj ani nie zgaduj.',
      'parameters': {'type': 'OBJECT', 'properties': {
          'akcja': {'type': 'STRING', 'enum': ['dane', 'zapisz', 'odwolaj']},

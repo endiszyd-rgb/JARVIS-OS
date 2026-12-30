@@ -30,7 +30,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, active_order, intake_draft, intake_journal, switches, host, db_check
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, active_order, intake_draft, intake_journal, bridge_link, switches, host, db_check
 from .body_limit import BodyLimit
 from . import push
 from .runtime_config import RuntimeConfig, readiness
@@ -67,6 +67,12 @@ class Manifest(Strict):
 
 class IntakeCheckedIn(Strict):
     found: bool
+
+class IntakeAnswerIn(Strict):
+    save: bool
+
+class BridgeLinkIn(Strict):
+    text: str = Field(min_length=1, max_length=4000)
 
 class OffcardIn(Strict):
     id: str | None = Field(pattern=r'^[A-Za-z0-9-]{4,64}$')
@@ -429,6 +435,48 @@ def create_app(db_path=None, api_key=None):
         with db() as c:
             audit(c, 'intake.checked_by_owner', {'operation_id': operation_id, 'found': body.found})
         return {'items': app.state.intake_journal.unresolved()}
+
+    @api.get('/intake/questions', dependencies=[Depends(auth)])
+    async def intake_questions():
+        return {'items': app.state.bridge_link.questions()}
+
+    @api.post('/intake/questions/{question}', dependencies=[Depends(auth)])
+    async def intake_answer(question: str, body: IntakeAnswerIn):
+        result = await app.state.bridge_link.answer(question, body.save)
+        if result is None:
+            raise HTTPException(404, 'To pytanie jest już nieaktualne. Poproś JARVIS-a, żeby przeczytał dane jeszcze raz.')
+        saved = result.get('zapisano_w_autologice')
+        def note():
+            with db() as c: audit(c, 'intake.answered_in_panel', {'operation_id': question, 'save': body.save, 'saved': saved})
+        await run_in_threadpool(note)
+        return {'saved': saved, 'order_number': result.get('numer_zlecenia'), 'message': result.get('blad') or (None if saved or not body.save else result.get('pytanie')),
+                'items': app.state.bridge_link.questions()}
+
+    @api.get('/bridge/link', dependencies=[Depends(auth)])
+    async def bridge_link_status():
+        return await app.state.bridge_link.status()
+
+    async def link_action(event, action):
+        try: result = await action
+        except bridge_link.LinkError as exc: raise HTTPException(409, str(exc)) from None
+        except bridge_link.BridgeError as exc:
+            raise HTTPException(409, 'Kod wygasł albo jest nieprawidłowy. Skopiuj nowy w AutoLogice.' if exc.code == 'UNAUTHENTICATED' else f'{exc}.') from None
+        def note():
+            with db() as c: audit(c, event, {'state': result['state']})
+        await run_in_threadpool(note)
+        return result
+
+    @api.post('/bridge/link', dependencies=[Depends(auth)])
+    async def bridge_link_start(body: BridgeLinkIn):
+        return await link_action('bridge.pairing_started', app.state.bridge_link.start(body.text))
+
+    @api.post('/bridge/link/test', dependencies=[Depends(auth)])
+    async def bridge_link_test():
+        return await link_action('bridge.tested', app.state.bridge_link.test())
+
+    @api.delete('/bridge/link', dependencies=[Depends(auth)])
+    async def bridge_link_forget():
+        return await link_action('bridge.disconnected', app.state.bridge_link.forget())
 
     @api.get('/system/host', dependencies=[Depends(auth)])
     def system_host():
@@ -1582,7 +1630,8 @@ def create_app(db_path=None, api_key=None):
 
     app.state.intake_parking=intake_draft.Parking()
     app.state.intake_journal=intake_journal.StoredJournal(db)
-    app.state.intake_factory=None   # (session id) -> intake_flow.Intake for one conversation; set once AutoLogika Bridge is paired
+    app.state.bridge_link=bridge_link.Link(db,app.state.intake_journal)
+    app.state.intake_factory=app.state.bridge_link.intake   # (session id) -> intake_flow.Intake for one conversation; None until AutoLogika is paired
     def live_tools(key,pointer,intake=None):
         def changed(turn):
             pointer.forget(turn)   # a newer choice, already made on the new connection, stays
@@ -1896,10 +1945,13 @@ def create_app(db_path=None, api_key=None):
                 result=await intake.update(changes,choice=args.get('wybor'),bay='' if args.get('usun')=='stanowisko' else args.get('stanowisko'))
             # data sent along with "zapisz": the same as already read may be saved, anything new is read first
             if action=='zapisz' and not args.get('wznow') and (result is None or approved and intake.question==approved[1] and result.get('wymaga_potwierdzenia')):
-                result=await intake.confirm(approved[1],approved[0],'voice') if approved else await intake.repeat()
+                result=await intake.confirm(approved[1],approved[0],'voice') if approved and intake.voice else await intake.repeat()
             if result.get('wymaga_potwierdzenia'):
                 result={k:v for k,v in result.items() if k!='dane'}   # the question says it all
                 result['_pytanie']=intake.question
+                if not intake.voice:   # a spoken yes must not even count as an answer
+                    del result['_pytanie'],result['wymaga_potwierdzenia']
+                    result.update(potwierdzenie_w_panelu=True,pytanie=result['pytanie'].removesuffix('Zapisać?')+'Zapisz to przyciskiem w panelu JARVIS-a.')
             return result
         async def wlacznik(args):
             config=switch_config()
@@ -2151,7 +2203,7 @@ def create_app(db_path=None, api_key=None):
                 live_sessions.discard(session_id)
                 await provider.close()
                 if intake is not None:
-                    closing_job=asyncio.create_task(intake.close())   # waits for a save in progress, which may outlast the client
+                    closing_job=asyncio.create_task(intake.finish())   # waits for a save in progress or a question left in the panel; both may outlast the client
                     summary_jobs.add(closing_job); closing_job.add_done_callback(summary_jobs.discard)
                     await asyncio.wait({closing_job},timeout=1)
                 summary=session.summary() if session else {'seconds':0,'turns':0,'tools':0}

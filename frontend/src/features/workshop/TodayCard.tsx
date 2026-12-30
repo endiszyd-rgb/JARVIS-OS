@@ -109,7 +109,7 @@ export function ConnectionSettings({ credential, onUnauthorized, onSaved }: { cr
   }
   return <div className="settings-block" aria-labelledby="autologika-connection-title">
     <h2 className="panel-heading" id="autologika-connection-title"><Settings2 aria-hidden="true" />AutoLogika</h2>
-    <p className="panel-description">JARVIS tylko odczytuje zlecenia i części z AutoLogiki — nic w niej nie zmienia.</p>
+    <p className="panel-description">To połączenie tylko odczytuje zlecenia i części z AutoLogiki — nic w niej nie zmienia.</p>
     {(config ? <div className="today-form">
       <label className="voice-check"><input type="checkbox" checked={config.enabled} onChange={event => setConfig({ ...config, enabled: event.target.checked })} />Połączenie na żywo włączone</label>
       <div className="form-field"><FieldLabel htmlFor="autologika-url" help={<>Gdy AutoLogika działa na tym samym komputerze: <code>http://127.0.0.1:8787</code>. Port widać w AutoLogice: Ustawienia → serwer mobilny (musi być włączony).</>}>Adres AutoLogiki</FieldLabel><input id="autologika-url" value={config.url} onChange={event => setConfig({ ...config, url: event.target.value })} placeholder="http://127.0.0.1:8787" /></div>

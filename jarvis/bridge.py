@@ -1,6 +1,6 @@
 """CL-103: client of AutoLogika Bridge 2.0, contract v1 (docs/contracts/bridge-v1.openapi.json, agreed at 06d6182).
 
-Not connected to the voice model or to any settings yet. Rules this module keeps:
+Used through bridge_link.py, once the owner has paired both programs. Rules this module keeps:
 - "saved" is said only after a receipt that matches the operation, content, workshop and generation was read;
 - after a lost answer the operation is looked up, never repeated under a new number;
 - the text read to the owner is built from ``display``, the part covered by the hash he confirms;
@@ -379,8 +379,9 @@ def spoken(display: Display):
 # --------------------------------------------------------------------------- client
 
 class BridgeClient:
-    def __init__(self, base_url, device_key, *, workshop_id=None, provider_id=None, lab=False, transport=None, clock=time.time):
-        """``workshop_id``/``provider_id``: identity stored at pairing. ``lab``: allow plain http beyond this computer."""
+    def __init__(self, base_url, device_key, *, workshop_id=None, provider_id=None, lab=False, transport=None, verify=True, clock=time.time):
+        """``workshop_id``/``provider_id``: identity stored at pairing. ``lab``: allow plain http beyond this computer.
+        ``verify``: SSL context that trusts only the certificate seen at pairing."""
         url = urlsplit(base_url)
         if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ('', '/'):
             raise ValueError('Bridge address must be an http(s) origin')
@@ -388,7 +389,7 @@ class BridgeClient:
             raise ValueError('Bridge outside this computer needs https')
         if not isinstance(device_key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32,256}', device_key):
             raise ValueError('Invalid device key')
-        self.url, self._key, self.transport, self.clock = base_url.rstrip('/') + '/bridge/v1', device_key, transport, clock
+        self.url, self._key, self.transport, self.verify, self.clock = base_url.rstrip('/') + '/bridge/v1', device_key, transport, verify, clock
         self.workshop_id, self.provider_id = workshop_id, provider_id
         self.capability = None
         self.skew = 0.0  # server clock minus ours
@@ -400,7 +401,7 @@ class BridgeClient:
         """(status, parsed JSON, Python objects with the original numbers and texts)."""
         try:
             async with asyncio.timeout(DEADLINE_SECONDS):
-                async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False, transport=self.transport, verify=self.verify) as client:
                     async with client.stream(method, self.url + path, json=body, headers={'Authorization': 'Bearer ' + self._key, **(headers or {})}) as response:
                         data = bytearray()
                         async for chunk in response.aiter_bytes():
