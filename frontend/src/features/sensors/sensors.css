@@ -1,0 +1,3 @@
+.sensor-value { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.sensor-value.is-old { grid-column: 2 / -1; margin-top: -8px; text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); }
+@media (max-width: 480px) { .sensor-value { grid-column: 2; text-align: left; } }

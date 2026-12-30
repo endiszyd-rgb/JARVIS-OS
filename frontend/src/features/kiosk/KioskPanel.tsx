@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Camera, Check, Mic, MicOff, PackageSearch, Send, X } from 'lucide-react'
 import { ApiError, apiRequest } from '../../api'
 import { GateTile } from '../gate/GateTile'
+import { SensorsTile } from '../sensors/SensorsTile'
 import { SwitchesTile } from '../switches/SwitchesTile'
 import { RoutineTile } from '../routine/RoutineTile'
 import { UnresolvedIntakes } from '../intake/UnresolvedIntakes'
@@ -112,6 +113,7 @@ export function KioskPanel({ credential, onUnauthorized, workshopData, owner = f
     {owner && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
     <GateTile credential={credential} onUnauthorized={onUnauthorized} />
     {owner && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
+    {owner && <SensorsTile credential={credential} onUnauthorized={onUnauthorized} />}
     {shown.length > 0 && cameras && <section className="panel" aria-labelledby="kiosk-cameras-title">
       <h2 className="panel-heading" id="kiosk-cameras-title"><Camera aria-hidden="true" />Kamery</h2>
       <div className="camera-grid kiosk-cameras">{shown.map(item => <CameraView key={item.id} camera={item} credential={credential} refreshMs={Math.max(cameras.refresh_ms, 2000)} running onUnauthorized={stableUnauthorized} onOpen={() => { window.location.hash = '#/cameras' }} />)}</div>

@@ -261,16 +261,19 @@ def save(c, incoming, expected_revision, gate_config, burner_config):
 # --------------------------------------------------------------------------- finding by name
 
 def find(config: Config, phrase):
+    return find_named([d for d in config.devices if d.enabled], phrase, KIND_WORDS)
+
+
+def find_named(active, phrase, kind_words):
     """Devices the phrase can mean: the exact name, otherwise every word of the phrase in the name. Never a guess."""
     wanted = words(phrase)
-    active = [d for d in config.devices if d.enabled]
     exact = [d for d in active if words(d.name) == wanted]
     wanted = [w for w in wanted if w not in LITTLE]
     if exact or not wanted:
         return exact
     for kinds in (False, True):  # "komputer" is first the one called so, only then any computer
         for same in (str.__eq__, _same_word):  # "biuro" is Biuro even when there is also Biurko
-            found = [d for d in active if all(any(same(w, own) for own in words(d.name) + list(KIND_WORDS[d.kind] if kinds else ())) for w in wanted)]
+            found = [d for d in active if all(any(same(w, own) for own in words(d.name) + list(kind_words[d.kind] if kinds else ())) for w in wanted)]
             if found:
                 return found
     return []

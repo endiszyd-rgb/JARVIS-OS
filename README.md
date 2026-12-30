@@ -1,3 +1,14 @@
+## Niewydane — czujniki przez MQTT, CL-303 część 1 (2026-12-30)
+
+- Ustawienia → Czujniki: JARVIS odczytuje temperaturę, wilgotność, drzwi i okna, ruch oraz alarmy z brokera MQTT (ESPHome, Zigbee2MQTT, Tasmota). „Zapisz i znajdź czujniki” pokazuje te, które same się ogłosiły; właściciel wybiera, które dodać. Domyślnie wyłączone.
+- Odczyty są na Pulpicie i w widoku Warsztat, a głosem: „Jarvis, ile jest stopni na hali?”.
+- Tylko odczyt: JARVIS nie umie niczego wysłać przez MQTT, więc żadne ustawienie czujnika nie ruszy urządzenia. Brama i palnik nie korzystają z tych odczytów.
+- Stary odczyt, odczyt zapamiętany przez brokera i zerwane połączenie są nazwane wprost, nigdy podane jako stan obecny. Tekst przysłany przez urządzenie nie trafia do rozmowy: liczy się tylko liczba w rozsądnym zakresie albo ustalone słowo.
+
+Wykonane kontrole: pytest **1720 PASS / 90 skip** na Windows, w czterech równoległych częściach (`tests/test_sensors.py`, 33, na atrapie brokera: zerwane połączenie, milczący broker, stary stan, fałszywe urządzenie), vitest 248, typecheck i build PASS. Klient MQTT sprawdzony też z niezależnym brokerem amqtt.
+
+Ograniczenia: NOT_RUN z prawdziwym Mosquitto, ESPHome, Zigbee2MQTT i Gemini. Połączenie z brokerem nie jest szyfrowane, więc tylko w sieci warsztatu. Hasło brokera leży w bazie jak pozostałe ustawienia. Czujniki przeliczane wzorem Home Assistant są pomijane. To nie jest system alarmowy: JARVIS nie wysyła jeszcze powiadomień o odczytach.
+
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 
 - **Wieczorny** mówi, co zostało włączone, czy brama jest zamknięta i czy ogrzewanie jest wyłączone. Uspokajające „Sprawdzone: …” pojawia się tylko wtedy, gdy każde urządzenie odpowiedziało. Czego JARVIS nie wie, to nazywa.

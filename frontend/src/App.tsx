@@ -17,6 +17,7 @@ import { VoicePanel } from './features/voice/VoicePanel'
 import { LivePanel } from './features/live/LivePanel'
 import { CallHistory, TasksPanel } from './features/live/LiveMemory'
 import { GateTile } from './features/gate/GateTile'
+import { SensorsTile } from './features/sensors/SensorsTile'
 import { SwitchesTile } from './features/switches/SwitchesTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
@@ -191,6 +192,7 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
       {role === 'owner' && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <SensorsTile credential={credential} onUnauthorized={onUnauthorized} />}
       <section className="panel" aria-labelledby="current-state-title"><h2 className="panel-heading" id="current-state-title"><Activity aria-hidden="true" />Stan systemu</h2><p className="panel-description">Gotowość Core i bieżące ustawienia. To nie jest potwierdzenie połączenia z usługami zewnętrznymi.</p><ul className="status-list">
         <StatusRow title="Core" description="Konfiguracja i lokalna baza danych" badge={ready ? 'Gotowy' : 'Wymaga uwagi'} tone={ready ? 'tone-good' : 'tone-warning'} />
         <StatusRow title="Tryb rozmów" description={status.settings.model === 'demo' ? 'Odpowiedzi demonstracyjne' : 'Wybrany dostawca '+(status.settings.model === 'openai' ? 'OpenAI (chmura)' : 'Ollama')+'; model wymaga sprawdzenia'} badge={status.settings.model === 'demo' ? 'DEMO' : status.settings.model === 'openai' ? 'OpenAI' : 'Ollama'} tone="tone-warning" />
