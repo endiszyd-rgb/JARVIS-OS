@@ -33,6 +33,7 @@ import { HeatingPanel } from './features/heating/HeatingPanel'
 import { AccountPanel } from './features/account/AccountPanel'
 import { RoutineTile } from './features/routine/RoutineTile'
 import { UnresolvedIntakes } from './features/intake/UnresolvedIntakes'
+import { IntakeQuestions } from './features/intake/IntakeQuestions'
 import { HostCard } from './features/host/HostCard'
 import { KioskPanel } from './features/kiosk/KioskPanel'
 
@@ -190,6 +191,7 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
     </section>
     <div className="dashboard-grid">
       {(role === 'owner' || role === 'operator') && <GateTile credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <IntakeQuestions credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
@@ -381,7 +383,7 @@ export default function App() {
           view === 'settings' ? <SettingsPanel credential={session.credential} onUnauthorized={privateUnauthorized} onStatusChanged={() => { void refresh() }} /> :
           view === 'activity' || view === 'logs' ? <ActivityPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'plugins' ? <PluginPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          view === 'workshop' ? <>{isOwner && <UnresolvedIntakes credential={session.credential} onUnauthorized={privateUnauthorized} />}<WorkshopPanel credential={session.credential} onUnauthorized={privateUnauthorized} canReadPrivate={isOwner} /></> :
+          view === 'workshop' ? <>{isOwner && <IntakeQuestions credential={session.credential} onUnauthorized={privateUnauthorized} />}{isOwner && <UnresolvedIntakes credential={session.credential} onUnauthorized={privateUnauthorized} />}<WorkshopPanel credential={session.credential} onUnauthorized={privateUnauthorized} canReadPrivate={isOwner} /></> :
           view === 'home' ? <HomePanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'devices' ? <DevicesPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'gate' ? <GatePanel credential={session.credential} onUnauthorized={privateUnauthorized} owner={isOwner} /> :

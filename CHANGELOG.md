@@ -1,3 +1,18 @@
+## Niewydane — połączenie z AutoLogiką do przyjmowania aut, CL-106 (2026-12-30)
+
+- Ustawienia → AutoLogika → „Połączenie do przyjmowania aut”: wklejasz kod z AutoLogiki i zatwierdzasz tam urządzenie po porównaniu odcisku. Domyślnie nic nie jest połączone, a przyjmowanie aut głosem pozostaje wyłączone.
+- Przyjęcie zapisuje przycisk „Zapisz w AutoLogice” w panelu JARVIS-a. Pytanie zostaje w panelu także po końcu rozmowy, najwyżej 5 minut. Samo „tak” wystarcza dopiero po włączeniu tego w AutoLogice.
+- Połączenie jest szyfrowane i związane z certyfikatem z kodu. Klucze powstają w JARVIS-ie i go nie opuszczają. Po rozłączeniu JARVIS nie może już nic podpisać, a trwająca rozmowa od razu przestaje czytać dane z AutoLogiki.
+- JARVIS sam odbiera zgodę z AutoLogiki, także przy zamkniętych ustawieniach i po ponownym uruchomieniu. Czekanie kończy dopiero wyraźna odmowa AutoLogiki albo „Anuluj”.
+- „Nie zapisuj” kliknięte, gdy zapis już trwa, pokazuje prawdziwy wynik zamiast „nic nie zapisano”.
+- Adresy spoza sieci prywatnej w kodzie są pomijane, zamiast unieważniać cały kod.
+- Klucze połączenia są w bazie zaszyfrowane, więc sama baza ani jej kopia nie wystarczą, by połączyć się z AutoLogiką. Na Windows szyfruje je system dla tego konta, na Raspberry i w Dockerze osobny plik `.link-key` obok bazy, którego kopie nie zawierają. Po przeniesieniu bazy na inny komputer albo odtworzeniu karty trzeba połączyć programy od nowa; panel to powie.
+- Gdy komputer z AutoLogiką zmieni adres na inny z tych, które były w kodzie, JARVIS sam go znajdzie. Przy zupełnie nowym adresie trzeba sparować ponownie.
+
+Wykonane kontrole: pytest **1715 PASS / 90 skip** na Windows, w pięciu równoległych częściach (`tests/test_bridge_link.py`, nowe), vitest 253, typecheck, build i `pip check` PASS. Po dołączeniu głównej wersji z CL-504 i CL-303 (2026-12-31): pytest **1797 PASS / 90 skip**, vitest 263, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki i po zajętym porcie, odłączenie, drugie parowanie.
+
+Ograniczenia: NOT_RUN przez zaporę między dwoma komputerami, na Raspberry, z prawdziwą bazą warsztatu, Gemini i Siri. Wymaga AutoLogiki z parowaniem (nie ma go w wydaniu 1.1.28). Szyfrowanie kluczy nie chroni przed programem uruchomionym na tym samym koncie Windows ani przed kimś, kto ma całą kartę Raspberry. Po zgubieniu komputera albo karty odłącz JARVIS-a w AutoLogice.
+
 ## Niewydane — powiadomienia z czujników, CL-303 część 2 (2026-12-31)
 
 - Ustawienia → Czujniki: przy każdym czujniku można włączyć powiadomienie na telefon: temperatura poniżej albo powyżej granicy, otwarte drzwi, ruch, alarm. Opcjonalnie dopiero po podanym czasie („drzwi otwarte 10 min”) i tylko w podanych godzinach („od 20:00 do 06:00”). Domyślnie wyłączone.

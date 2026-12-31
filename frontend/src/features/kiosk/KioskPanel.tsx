@@ -6,6 +6,7 @@ import { GateTile } from '../gate/GateTile'
 import { SensorsTile } from '../sensors/SensorsTile'
 import { SwitchesTile } from '../switches/SwitchesTile'
 import { RoutineTile } from '../routine/RoutineTile'
+import { IntakeQuestions } from '../intake/IntakeQuestions'
 import { UnresolvedIntakes } from '../intake/UnresolvedIntakes'
 import { CameraView, readCameras } from '../cameras/CamerasPanel'
 import type { CameraList } from '../cameras/CamerasPanel'
@@ -109,6 +110,7 @@ export function KioskPanel({ credential, onUnauthorized, workshopData, owner = f
         {confirming && <div className="kiosk-confirm"><button type="button" className="button primary" disabled={busy} onClick={() => { void run('tak') }}><Check aria-hidden="true" />Tak</button><button type="button" className="button secondary" disabled={busy} onClick={() => { void run('nie') }}><X aria-hidden="true" />Nie</button></div>}
       </div>}
     </section>
+    {owner && <IntakeQuestions credential={credential} onUnauthorized={onUnauthorized} />}
     {owner && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
     {owner && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
     <GateTile credential={credential} onUnauthorized={onUnauthorized} />

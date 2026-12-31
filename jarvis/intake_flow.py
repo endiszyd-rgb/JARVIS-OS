@@ -189,8 +189,13 @@ class Intake:
                 return self._with_earlier({**self.last, 'uwaga': 'To przyjęcie jest już zapisane. Nie zapisano go drugi raz.'})
         return await self.update()
 
-    async def cancel(self):
+    async def cancel(self, question=None):
+        """``question``: the owner refused this one in the panel. None when it is no longer the open one, so a newer dictation stays;
+        if it was saved while the refusal waited, the answer says so."""
         async with self.lock:
+            if question is not None and self.question != question:
+                why, result = self.journal.settled.get(question, (None, None))
+                return result if why == 'saved' else None
             blocked = await self._unsettled()
             if not blocked:
                 self._reset()
@@ -203,6 +208,22 @@ class Intake:
     def question(self):
         """Identity of the open "Zapisać?"; a "tak" counts only for the question it answered."""
         return self.preview.operation_id if self.preview is not None else None
+
+    @property
+    def voice(self):
+        """Whether AutoLogika accepts a spoken "tak"; otherwise only the button in the panel saves."""
+        return 'voice' in getattr(self.client, 'channels', ('panel', 'voice'))
+
+    @property
+    def open_text(self):
+        """The open question word for word, or None when there is nothing to confirm (any more)."""
+        return bridge.spoken(self.preview.display) if self.preview is not None and self._left() > MIN_LEFT_SECONDS else None
+
+    async def finish(self):
+        """The conversation is over, but a question that only the panel can answer stays there until its preview expires."""
+        while not self.voice and self.open_text and not self.closed:
+            await asyncio.sleep(0.5)
+        await self.close()
 
     async def confirm(self, question, turn_id, channel):
         """The owner said "tak" to ``question``. A lost connection or a timeout of the caller does not stop the work half-way."""
@@ -458,7 +479,10 @@ class Intake:
                 return self._waiting('not_saved')  # another conversation has just sent its own
             sent = Sent(preview.operation_id, preview.plan_sha256, preview.generation)
             earlier = self.mine == sent
-            proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
+            try:
+                proof = self.sign(preview, turn_id, channel, datetime.fromisoformat(preview.expires_at).timestamp())
+            except BridgeError as exc:  # disconnected during the conversation: nothing is signed or sent
+                return self._refused(exc)
             self.journal.add(sent)  # before anything is sent; if this fails, nothing is sent
             self.mine = sent
             try:
