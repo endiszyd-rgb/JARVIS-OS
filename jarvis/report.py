@@ -138,9 +138,9 @@ def morning(*, workshop, tasks, today, problems):
     return ' '.join(lines) or 'Nic nie czeka na dziś.'
 
 
-def evening(*, devices, heating, gate, tasks, today, problems):
+def evening(*, devices, heating, gate, tasks, today, problems, sensors=None):
     """``devices``: {name: True/False/None}; ``heating``: None when there is no burner, else {'online', 'on', 'target'};
-    ``gate``: its state or None when there is no gate."""
+    ``gate``: its state or None when there is no gate; ``sensors``: sensors.Closing or None."""
     on, unknown = [n for n, state in devices.items() if state], [n for n, state in devices.items() if state is None]
     left, unsure = [], []
     if gate is not None and gate != 'closed':
@@ -155,7 +155,8 @@ def evening(*, devices, heating, gate, tasks, today, problems):
     if unknown:
         unsure.append('Nie znam stanu: ' + ', '.join(unknown) + '.')
     known = [text for text, there in (('urządzenia i światła wyłączone', devices), ('ogrzewanie wyłączone', heating), ('brama zamknięta', gate)) if there]
-    lines = left + unsure
+    known += sensors.clear() if sensors else []
+    lines = (sensors.lines() if sensors else []) + left + unsure
     if not lines:
         lines = [('Sprawdzone: ' + ', '.join(known) + '.') if known else 'Nie mam podłączonych urządzeń do sprawdzenia.']
     return ' '.join(lines + _tasks(tasks, today) + list(problems))

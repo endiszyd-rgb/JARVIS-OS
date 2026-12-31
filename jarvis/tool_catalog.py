@@ -109,7 +109,7 @@ CATALOG = (
      'parameters': {'type': 'OBJECT', 'properties': {'nazwa': {'type': 'STRING', 'description': 'Np. „temperatura na hali”. Pomiń przy pytaniu o wszystkie czujniki.'}}}},
     {'name': 'warsztat', 'level': PHYSICAL, 'optional': True,
      'description': 'Początek albo koniec dnia: „otwieramy warsztat”, „zamykamy na dziś”, „idę do domu”. Włącza albo wyłącza naraz światła, urządzenia i ogrzewanie '
-                    'ustawione przez właściciela. NIE rusza bramy; do samej bramy służy narzędzie brama. Powiedz zawsze wszystko z nie_wykonano i brama. '
+                    'ustawione przez właściciela. NIE rusza bramy; do samej bramy służy narzędzie brama. Powiedz zawsze wszystko z nie_wykonano, czujniki i brama. '
                     'Gdy brama nie jest zamknięta, zapytaj, czy ją zamknąć.',
      'parameters': {'type': 'OBJECT', 'properties': {'akcja': {'type': 'STRING', 'enum': ['otworz', 'zamknij']}}, 'required': ['akcja']}},
     {'name': 'raport', 'level': READ,

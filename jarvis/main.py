@@ -2469,7 +2469,9 @@ def create_app(db_path=None, api_key=None):
         result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
         remark=routine.gate_remark(closing,state)
         if remark: result['brama']=remark
-        with db() as c: audit(c,'workshop.'+('closed' if closing else 'opened'),{'source':source,'done':len(done),'failed':len(problems),'left':len(left),'gate':state})
+        found=sensor_monitor.at_closing() if closing else None
+        if found and found.lines(): result['czujniki']=found.lines()
+        with db() as c: audit(c,'workshop.'+('closed' if closing else 'opened'),{'source':source,'done':len(done),'failed':len(problems),'left':len(left),'gate':state,'sensors':len(result.get('czujniki',[]))})
         return result
 
     # ---- Morning and evening report (CL-502) ----
@@ -2499,7 +2501,7 @@ def create_app(db_path=None, api_key=None):
         if burning:
             seen=await burner_monitor.poll_once(heating)
             heat={'online':seen is not None,'on':bool(seen and (seen['armed'] or seen['running'])),'target':seen['target'] if seen else None}
-        return report.evening(devices=states,heating=heat,gate=await gate_now(),tasks=tasks_open,today=today,problems=problems)
+        return report.evening(devices=states,heating=heat,gate=await gate_now(),sensors=sensor_monitor.at_closing(),tasks=tasks_open,today=today,problems=problems)
 
     def store_report(c,kind,text):
         c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
