@@ -2384,6 +2384,15 @@ def create_app(db_path=None, api_key=None):
     sensor_monitor=sensors.Monitor(db)
     app.state.sensors=sensor_monitor
 
+    def sensor_alert(title,body,tag):
+        notifier.alarm(title,body,tag=tag,view='notifications')
+        def store():   # also in the panel, for an owner without a phone on the list
+            if not dbfile.exists(): return
+            with db() as c:
+                c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),f'{title}: {body}',time.time())); audit(c,'sensors.alert',{'tag':tag})
+        asyncio.get_running_loop().run_in_executor(None,store)
+    sensor_monitor.on_alert=sensor_alert
+
     def stored_sensors():
         with db() as c: return sensors.load(c)
 

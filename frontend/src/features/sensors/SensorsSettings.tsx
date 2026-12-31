@@ -3,10 +3,12 @@ import { Plus, Save, Search, Thermometer, Trash2 } from 'lucide-react'
 import { ApiError } from '../../api'
 import { FieldLabel } from '../../components/HelpTip'
 import { KINDS, ON_OFF, findSensors, readSettings, saveSettings } from './api'
-import type { Config, Kind, Sensor, Stored } from './api'
+import type { Alert, Config, Kind, Sensor, Stored } from './api'
 import '../switches/switches.css'
+import './sensors.css'
 
-const newSensor = (): Sensor => ({ id: Math.random().toString(36).slice(2, 10).padEnd(8, '0'), name: '', kind: 'temperature', topic: '', field: '', unit: '', on_value: 'ON', off_value: 'OFF', availability_topic: '', max_age_minutes: 30 })
+const newSensor = (): Sensor => ({ id: Math.random().toString(36).slice(2, 10).padEnd(8, '0'), name: '', kind: 'temperature', topic: '', field: '', unit: '', on_value: 'ON', off_value: 'OFF', availability_topic: '', max_age_minutes: 30,
+  alert: { enabled: false, low: null, high: null, minutes: 0, from_time: '', to_time: '', lost: false } })
 
 /** The broker and the sensors JARVIS reads from it. Reading only. */
 export function SensorsSettings({ credential, onUnauthorized }: { credential: string; onUnauthorized: () => void }) {
@@ -45,9 +47,28 @@ export function SensorsSettings({ credential, onUnauthorized }: { credential: st
   const field = (id: string, title: string, value: string, set: (value: string) => void, help?: string, more: { type?: string; placeholder?: string; max?: number } = {}) =>
     <div className="form-field">{help ? <FieldLabel htmlFor={id} help={help}>{title}</FieldLabel> : <label htmlFor={id}>{title}</label>}
       <input id={id} type={more.type ?? 'text'} autoComplete="off" value={value} maxLength={more.max ?? 300} placeholder={more.placeholder} disabled={busy} onChange={event => set(event.target.value)} /></div>
-  const number = (id: string, title: string, value: number, max: number, set: (value: number) => void, help?: string) =>
+  const number = (id: string, title: string, value: number, max: number, set: (value: number) => void, help?: string, min = 1) =>
     <div className="form-field">{help ? <FieldLabel htmlFor={id} help={help}>{title}</FieldLabel> : <label htmlFor={id}>{title}</label>}
-      <input id={id} type="number" min={1} max={max} value={value} disabled={busy} onChange={event => set(Number(event.target.value))} /></div>
+      <input id={id} type="number" min={min} max={max} value={value} disabled={busy} onChange={event => set(Number(event.target.value))} /></div>
+  const limit = (id: string, title: string, value: number | null, set: (value: number | null) => void) =>
+    <div className="form-field"><label htmlFor={id}>{title}</label>
+      <input id={id} type="number" step="any" value={value ?? ''} disabled={busy} onChange={event => set(event.target.value === '' ? null : Number(event.target.value))} /></div>
+  const hour = (id: string, title: string, value: string, set: (value: string) => void, help?: string) =>
+    <div className="form-field">{help ? <FieldLabel htmlFor={id} help={help}>{title}</FieldLabel> : <label htmlFor={id}>{title}</label>}
+      <input id={id} type="time" value={value} disabled={busy} onChange={event => set(event.target.value)} /></div>
+  const alertFields = (sensor: Sensor, at: (name: string) => string, words?: [string, string]) => {
+    const alert = sensor.alert, set = (changes: Partial<Alert>) => change(sensor.id, { alert: { ...alert, ...changes } })
+    return <div className="sensor-alert">
+      <label className="gate-check"><input type="checkbox" checked={alert.enabled} disabled={busy} onChange={event => set({ enabled: event.target.checked })} />{words ? `Powiadom, gdy: ${words[0]}` : 'Powiadom o przekroczeniu'}</label>
+      {alert.enabled && <><div className="gate-grid">
+        {!words && <>{limit(at('low'), 'Gdy spadnie poniżej', alert.low, low => set({ low }))}{limit(at('high'), 'Gdy wzrośnie powyżej', alert.high, high => set({ high }))}</>}
+        {number(at('minutes'), 'Gdy trwa co najmniej (min)', alert.minutes, 1440, minutes => set({ minutes }), '0 oznacza od razu.', 0)}
+        {hour(at('from'), 'Tylko od godziny', alert.from_time, from_time => set({ from_time }), 'Np. od 20:00 do 06:00, żeby ruch i drzwi nie powiadamiały w godzinach pracy. Puste: przez całą dobę.')}
+        {hour(at('to'), 'Do godziny', alert.to_time, to_time => set({ to_time }))}
+      </div>
+        <label className="gate-check"><input type="checkbox" checked={alert.lost} disabled={busy} onChange={event => set({ lost: event.target.checked })} />Powiadom też, gdy czujnik przestanie odpowiadać</label></>}
+    </div>
+  }
 
   return <div className="settings-block switches-settings">
     <h2 className="panel-heading"><Thermometer aria-hidden="true" />Czujniki</h2>
@@ -78,10 +99,11 @@ export function SensorsSettings({ credential, onUnauthorized }: { credential: st
           {field(at('available'), 'Temat dostępności (opcjonalnie)', sensor.availability_topic, availability_topic => change(sensor.id, { availability_topic }), 'Czujnik wysyła tam online albo offline. Dzięki temu JARVIS wie, że zamknięte drzwi nadal są zamknięte.')}
           {number(at('age'), 'Aktualny przez (min)', sensor.max_age_minutes, 1440, max_age_minutes => change(sensor.id, { max_age_minutes }), 'Starszy odczyt JARVIS poda jako ostatni znany, a nie obecny.')}
         </div>
+        {alertFields(sensor, at, words)}
         <div className="gate-actions"><button type="button" className="button subtle" disabled={busy} onClick={() => put({ sensors: config.sensors.filter(s => s.id !== sensor.id) })}><Trash2 aria-hidden="true" />Usuń {label}</button></div>
       </fieldset>
     })}
-    <p className="gate-caption">To nie jest system alarmowy. Czujników dymu, gazu i czadu nie zastępuj odczytem w JARVIS-ie.</p>
+    <p className="gate-caption">Powiadomienia przyjdą na telefony dodane w widoku Powiadomienia. Bez prądu, internetu albo JARVIS-a nie przyjdą, więc to nie jest system alarmowy. Czujników dymu, gazu i czadu nie zastępuj odczytem w JARVIS-ie.</p>
     <div className="gate-actions">
       <button type="button" className="button secondary" disabled={busy || config.sensors.length >= 60} onClick={() => put({ sensors: [...config.sensors, newSensor()] })}><Plus aria-hidden="true" />Dodaj ręcznie</button>
       <button type="button" className="button primary" disabled={busy} onClick={() => { void run(async () => { apply(await saveSettings(credential, { config, revision })); return 'Zapisano.' }) }}><Save aria-hidden="true" />Zapisz</button></div>

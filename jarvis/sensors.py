@@ -5,23 +5,29 @@ Read only: JARVIS subscribes and never publishes (see mqtt.py). Off until the ow
   word also holds while its own device says it is online;
 - a message the broker had kept is of unknown age, and after a broken connection every earlier reading is forgotten;
 - only the chosen topics count, and only a number in a sensible range or the agreed on/off word. Text from a device is never repeated.
-The gate and the burner do not use these readings for anything.
+The gate and the burner do not use these readings for anything. Notifications: sensor_alerts.py.
 """
 import asyncio
+from datetime import datetime
 import ipaddress
 import json
+import logging
 import math
 import re
 import time
 from typing import Literal
 import uuid
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import gate, mqtt, switches
+from . import gate, mqtt, sensor_alerts, switches
+
+log = logging.getLogger(__name__)
 
 KEY = 'sensors'
+TZ = ZoneInfo('Europe/Warsaw')
 MAX_SENSORS = 60
 RETRY_SECONDS = (2, 5, 15, 30, 60)
 DISCOVER_SECONDS = 3
@@ -55,6 +61,7 @@ class Sensor(Strict):
     off_value: str = Field(default='OFF', min_length=1, max_length=40)
     availability_topic: str = Field(default='', max_length=300)
     max_age_minutes: int = Field(default=30, ge=1, le=1440)
+    alert: sensor_alerts.Alert = Field(default_factory=sensor_alerts.Alert)
 
     @field_validator('name')
     @classmethod
@@ -82,6 +89,8 @@ class Sensor(Strict):
             raise ValueError('podaj temat MQTT')
         if self.on_value.strip().casefold() == self.off_value.strip().casefold():
             raise ValueError('oba stany czujnika mają tę samą wartość')
+        if self.alert.enabled and self.kind not in WORDS and self.alert.low is None and self.alert.high is None:
+            raise ValueError('podaj, przy jakiej wartości powiadomić')
         return self
 
 
@@ -204,12 +213,13 @@ def _ago(seconds):
 # --------------------------------------------------------------------------- listening
 
 class Monitor:
-    def __init__(self, db, clock=time.monotonic):
+    def __init__(self, db, clock=time.monotonic, hour=lambda: datetime.now(TZ)):
         """``db()``: context manager with a connection."""
-        self.db, self.clock = db, clock
+        self.db, self.clock, self.hour = db, clock, hour
+        self.alerts, self.on_alert = sensor_alerts.Alerts(), None   # (title, body, tag) -> notification; must return at once
         self.config, self.connected, self.problem = Config(), False, None
         self.readings, self.available = {}, {}   # id -> (value or None, arrived at, kept by the broker); topic -> True, False or None
-        self.task, self.changed, self.saving = None, None, asyncio.Lock()
+        self.task, self.watching, self.changed, self.saving = None, None, None, asyncio.Lock()
 
     async def start(self):
         """The settings are read before JARVIS is ready, not in the background: later nothing here touches the database."""
@@ -218,12 +228,13 @@ class Monitor:
             self.config = await asyncio.to_thread(self._load)
         except Exception:  # a broken database is reported elsewhere; JARVIS starts anyway
             self.problem = 'Nie udało się odczytać ustawień czujników.'
-        self.task = asyncio.create_task(self._run())
+        self.task, self.watching = asyncio.create_task(self._run()), asyncio.create_task(self._watch())
 
     async def stop(self):
         if self.task is not None:
             self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+            self.watching.cancel()
+            await asyncio.gather(self.task, self.watching, return_exceptions=True)
 
     def apply(self, config):
         """New settings: connect anew. Called in the event loop."""
@@ -238,6 +249,22 @@ class Monitor:
     def _load(self):
         with self.db() as c:
             return load(c)[0]
+
+    async def _watch(self):
+        """Time passes without messages too: a door stays open, a sensor goes silent."""
+        while True:
+            await asyncio.sleep(sensor_alerts.CHECK_SECONDS)
+            self.check()
+
+    def check(self):
+        """Tell the owner what is worth it. A problem here must not stop the reading."""
+        try:
+            sensors = self.config.sensors if self.config.enabled else []
+            for title, body, tag in self.alerts.check(sensors, self.connected, lambda s: (self.view(s), self.readings.get(s.id)), self.clock(), self.hour()):
+                if self.on_alert is not None:
+                    self.on_alert(title, body, tag)
+        except Exception as exc:  # noqa: BLE001
+            log.warning('Sensor notification failed: %s', type(exc).__name__)
 
     async def _run(self):
         failures = 0
@@ -281,6 +308,7 @@ class Monitor:
                     self.readings[sensor.id] = (None if payload is None else understand(sensor, payload), self.clock(), kept)
                 if sensor.availability_topic == topic:
                     self.available[topic] = _online(payload)
+            self.check()
 
     # ------------------------------------------------------------------ what may be said
 
