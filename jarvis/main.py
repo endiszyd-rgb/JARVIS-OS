@@ -30,7 +30,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, watch, active_order, intake_draft, intake_journal, switches, host, db_check
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, watch, active_order, intake_draft, intake_journal, switches, host, db_check, sensors
 from .body_limit import BodyLimit
 from . import push
 from .runtime_config import RuntimeConfig, readiness
@@ -205,10 +205,12 @@ def create_app(db_path=None, api_key=None):
         await asyncio.to_thread(told)
         alive=asyncio.create_task(host.watchdog())
         app.state.reporter.start(); app.state.watcher.start()
+        await app.state.sensors.start()
         try:yield
         finally:
             alive.cancel()
             await app.state.reporter.stop(); await app.state.watcher.stop()
+            await app.state.sensors.stop()
             if heating is not None: await heating.stop()
             await app.state.notifier.stop()
             if manager is not None: await asyncio.to_thread(manager.stop)
@@ -1929,12 +1931,18 @@ def create_app(db_path=None, api_key=None):
             results=await asyncio.gather(*(switch(d) for d in chosen))
             if not any(ok for _,ok in results): return {'blad':' '.join(text for text,_ in results)}
             return {'wykonano':[text for text,_ in results]}
+        async def czujniki(args):
+            chosen=sensor_monitor.config.sensors
+            if args.get('nazwa'): chosen=switches.find_named(chosen,args['nazwa'],sensors.KIND_WORDS)
+            if not chosen: return {'blad':'Nie ma takiego czujnika','dostepne':[s.name for s in sensor_monitor.config.sensors]}
+            return {'czujniki':{s.name:sensor_monitor.view(s)['text'] for s in chosen}}
         async def raport(args):
             return {'raport':await make_report(args['ktory'])}
         async def warsztat(args):
             return await run_routine(args['akcja'],'voice')
         if intake is not None: handlers['przyjecie_auta']=przyjecie_auta
         if any(d.enabled for d in switch_config().devices): handlers['wlacznik']=wlacznik
+        if sensor_monitor.config.enabled and sensor_monitor.config.sensors: handlers['czujniki']=czujniki
         if routine_possible(): handlers['warsztat']=warsztat
         handlers['raport']=raport
         if not tool_catalog.complete(handlers): raise RuntimeError('Tool catalog and handlers differ')
@@ -2367,6 +2375,52 @@ def create_app(db_path=None, api_key=None):
         if device.asks(body.on) and not body.confirmed: raise HTTPException(409,'confirmation_required')
         result=await run_switch(device,body.on,'panel')
         return {'on':result['stan'],'sent':result['wyslano'],'message':switches.spoken(device,body.on,result)}
+
+    # ---- Sensors over MQTT, read only (CL-303) ----
+    class SensorsUpdate(Strict):
+        revision:int=Field(ge=0,strict=True)
+        config:dict
+
+    sensor_monitor=sensors.Monitor(db)
+    app.state.sensors=sensor_monitor
+
+    def sensor_alert(title,body,tag):
+        notifier.alarm(title,body,tag=tag,view='notifications')
+        def store():   # also in the panel, for an owner without a phone on the list
+            if not dbfile.exists(): return
+            with db() as c:
+                c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),f'{title}: {body}',time.time())); audit(c,'sensors.alert',{'tag':tag})
+        asyncio.get_running_loop().run_in_executor(None,store)
+    sensor_monitor.on_alert=sensor_alert
+
+    def stored_sensors():
+        with db() as c: return sensors.load(c)
+
+    @api.get('/devices/sensors',dependencies=[Depends(auth)])
+    async def sensors_read():
+        return sensor_monitor.snapshot()
+
+    @api.get('/config/sensors',dependencies=[Depends(auth)])
+    def sensors_config_read():
+        config,revision=stored_sensors()
+        return {'config':config.masked(),'revision':revision}
+
+    @api.put('/config/sensors',dependencies=[Depends(auth)])
+    async def sensors_config_write(body:SensorsUpdate):
+        def store():
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE')
+                saved=sensors.save(c,body.config,body.revision)
+                audit(c,'sensors.config_changed',{'revision':saved[1],'count':len(saved[0].sensors),'enabled':saved[0].enabled})
+            return saved
+        async with sensor_monitor.saving:   # the listener gets the settings in the order they were stored
+            config,revision=await asyncio.to_thread(store)
+            sensor_monitor.apply(config)
+        return {'config':config.masked(),'revision':revision}
+
+    @api.post('/sensors/discover',dependencies=[Depends(auth)])
+    async def sensors_discover():
+        return await sensors.discover((await asyncio.to_thread(stored_sensors))[0])
 
     # ---- Opening and closing the workshop (CL-503) ----
     class RoutineRun(Strict):

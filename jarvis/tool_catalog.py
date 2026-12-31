@@ -104,6 +104,9 @@ CATALOG = (
          'nazwa': {'type': 'STRING', 'description': 'Np. „światło w biurze”. Pomiń przy stanie wszystkich urządzeń.'},
          'wszystkie_swiatla': {'type': 'BOOLEAN', 'description': 'true tylko, gdy właściciel mówi o wszystkich światłach'}},
          'required': ['akcja']}},
+    {'name': 'czujniki', 'level': READ, 'optional': True,
+     'description': 'Odczyty czujników w warsztacie: temperatura, wilgotność, drzwi i okna, ruch. Tylko odczyt. Mów dokładnie to, co jest w wyniku; gdy odczyt jest stary albo go brak, powiedz to.',
+     'parameters': {'type': 'OBJECT', 'properties': {'nazwa': {'type': 'STRING', 'description': 'Np. „temperatura na hali”. Pomiń przy pytaniu o wszystkie czujniki.'}}}},
     {'name': 'warsztat', 'level': PHYSICAL, 'optional': True,
      'description': 'Początek albo koniec dnia: „otwieramy warsztat”, „zamykamy na dziś”, „idę do domu”. Włącza albo wyłącza naraz światła, urządzenia i ogrzewanie '
                     'ustawione przez właściciela. NIE rusza bramy; do samej bramy służy narzędzie brama. Powiedz zawsze wszystko z nie_wykonano i brama. '

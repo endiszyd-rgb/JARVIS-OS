@@ -1,3 +1,26 @@
+## Niewydane — powiadomienia z czujników, CL-303 część 2 (2026-12-31)
+
+- Ustawienia → Czujniki: przy każdym czujniku można włączyć powiadomienie na telefon: temperatura poniżej albo powyżej granicy, otwarte drzwi, ruch, alarm. Opcjonalnie dopiero po podanym czasie („drzwi otwarte 10 min”) i tylko w podanych godzinach („od 20:00 do 06:00”). Domyślnie wyłączone.
+- Osobny wybór: powiadom, gdy czujnik przestanie odpowiadać. Zerwane połączenie z brokerem to jedna wiadomość, a nie osobna dla każdego czujnika. O ciszy JARVIS mówi najwyżej raz na 6 godzin.
+- Bez zalewania telefonu: powiadomienie przychodzi raz, a następne dopiero, gdy stan naprawdę minął, i nie wcześniej niż po 15 minutach. Nieaktualna temperatura nie wywołuje powiadomienia o mrozie. Po uśpieniu komputera czas liczy się od nowa.
+- Każde powiadomienie zostaje też na liście w widoku Powiadomienia. JARVIS nadal niczego nie wysyła przez MQTT.
+- **Poprawki po przeglądzie kodu:** czujnik, który nie wrócił po awarii brokera, jest zgłaszany; czujnik nadający rzadko nie wysyła wiadomości po każdym odczycie; przy drzwiach, ruchu i alarmie powiadomienie o braku odpowiedzi wymaga tematu dostępności, bo bez niego nic by nie dawało.
+
+Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`), vitest 249, typecheck i build PASS. Po poprawkach z przeglądu: testy czujników 63 PASS oraz pełny zestaw na lokalnej gałęzi próbnej łączącej szkice 32, 33 i 34 (pytest **1797 PASS / 90 skip**, vitest 263). Test wieku odczytu nie zależy już od zaokrąglenia zegara na Windows. Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
+
+Ograniczenia: NOT_RUN na prawdziwym telefonie i z prawdziwymi czujnikami. Po ponownym uruchomieniu JARVIS-a trwający stan zostanie zgłoszony jeszcze raz. Bez prądu, internetu, brokera albo JARVIS-a powiadomienie nie przyjdzie, więc to nie jest system alarmowy.
+
+## Niewydane — czujniki przez MQTT, CL-303 część 1 (2026-12-30)
+
+- Ustawienia → Czujniki: JARVIS odczytuje temperaturę, wilgotność, drzwi i okna, ruch oraz alarmy z brokera MQTT (ESPHome, Zigbee2MQTT, Tasmota). „Zapisz i znajdź czujniki” pokazuje te, które same się ogłosiły; właściciel wybiera, które dodać. Domyślnie wyłączone.
+- Odczyty są na Pulpicie i w widoku Warsztat, a głosem: „Jarvis, ile jest stopni na hali?”.
+- Tylko odczyt: JARVIS nie umie niczego wysłać przez MQTT, więc żadne ustawienie czujnika nie ruszy urządzenia. Brama i palnik nie korzystają z tych odczytów.
+- Stary odczyt, odczyt zapamiętany przez brokera i zerwane połączenie są nazwane wprost, nigdy podane jako stan obecny. Tekst przysłany przez urządzenie nie trafia do rozmowy: liczy się tylko liczba w rozsądnym zakresie albo ustalone słowo.
+
+Wykonane kontrole: pytest **1720 PASS / 90 skip** na Windows, w czterech równoległych częściach (`tests/test_sensors.py`, 33, na atrapie brokera: zerwane połączenie, milczący broker, stary stan, fałszywe urządzenie), vitest 248, typecheck i build PASS. Klient MQTT sprawdzony też z niezależnym brokerem amqtt.
+
+Ograniczenia: NOT_RUN z prawdziwym Mosquitto, ESPHome, Zigbee2MQTT i Gemini. Połączenie z brokerem nie jest szyfrowane, więc tylko w sieci warsztatu. Hasło brokera leży w bazie jak pozostałe ustawienia. Czujniki przeliczane wzorem Home Assistant są pomijane. To nie jest system alarmowy.
+
 ## Niewydane — JARVIS sam zwraca uwagę, CL-504 (2026-12-29)
 
 - **Otwarta brama** dłużej niż ustawiony czas, a po godzinach już po 10 minutach. Powiadomienie dodaje, że działa ogrzewanie.

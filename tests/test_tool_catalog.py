@@ -13,9 +13,9 @@ def names(tools):
 
 
 def test_lists_come_from_the_catalog():
-    assert names(live_voice.TOOLS) == [n for n in BY_NAME if n not in ("przyjecie_auta", "wlacznik", "warsztat")]
-    assert names(declarations(optional=("przyjecie_auta", "wlacznik", "warsztat"))) == list(BY_NAME)
-    assert set(BY_NAME) - set(names(declarations(siri=True))) == {'brama', 'tryb_cichy', 'koniec_rozmowy', 'przyjecie_auta', 'wlacznik', 'warsztat'}
+    assert names(live_voice.TOOLS) == [n for n in BY_NAME if n not in ("przyjecie_auta", "wlacznik", "czujniki", "warsztat")]
+    assert names(declarations(optional=("przyjecie_auta", "wlacznik", "czujniki", "warsztat"))) == list(BY_NAME)
+    assert set(BY_NAME) - set(names(declarations(siri=True))) == {'brama', 'tryb_cichy', 'koniec_rozmowy', 'przyjecie_auta', 'wlacznik', 'czujniki', 'warsztat'}
     assert 'wlacznik' in names(declarations(siri=True, optional=('wlacznik', 'przyjecie_auta'))) and 'przyjecie_auta' not in names(declarations(siri=True, optional=('przyjecie_auta',)))
     assert set(live_voice.SILENTABLE) == {'brama', 'ogrzewanie', 'wlacznik', 'dodaj_zadanie', 'zakoncz_zadanie', 'zapamietaj'}
     assert BY_NAME['tryb_cichy']['parameters']['properties']['czynnosc']['enum'] == list(live_voice.SILENTABLE)
