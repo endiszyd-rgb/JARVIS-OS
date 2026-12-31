@@ -313,7 +313,7 @@ class Http:
             return {'state': state.get('state', 'unknown'), 'external_request_sent': False}
         text = await self._call('status', 'GET')
         if self.driver.status_open_match:
-            return {'state': 'open' if self.driver.status_open_match in text else 'closed', 'external_request_sent': True, 'raw': text[:300]}
+            return {'state': 'open' if self.driver.status_open_match in text else 'closed', 'external_request_sent': True, 'raw': text[:300], 'measured': True}
         return {'state': state.get('state', 'unknown'), 'external_request_sent': True, 'raw': text[:300]}
 
 
@@ -381,11 +381,11 @@ class TuyaCloud:
         token = await self._token()
         result = await self._request('GET', '/v1.0/iot-03/devices/' + self.driver.device_id + '/status', '', token)
         values = {item['code']: item.get('value') for item in result if isinstance(item, dict) and isinstance(item.get('code'), str)} if isinstance(result, list) else {}
-        current = state.get('state', 'unknown')
+        read = None
         if self.driver.status_code and self.driver.status_code in values:
             value = values[self.driver.status_code]
-            current = 'open' if value in (True, 'open', 'opened', 1) else 'closed' if value in (False, 'close', 'closed', 0) else current
-        return {'state': current, 'external_request_sent': True, 'values': {k: values[k] for k in list(values)[:20]}}
+            read = 'open' if value in (True, 'open', 'opened', 1) else 'closed' if value in (False, 'close', 'closed', 0) else None
+        return {'state': read or state.get('state', 'unknown'), 'measured': read is not None, 'external_request_sent': True, 'values': {k: values[k] for k in list(values)[:20]}}
 
 
 class HomeAssistant:
@@ -427,7 +427,7 @@ class HomeAssistant:
         data = await self._call('GET', '/api/states/' + self.driver.entity_id)
         value = data.get('state') if isinstance(data, dict) else None
         mapping = {'open': 'open', 'closed': 'closed', 'opening': 'opening', 'closing': 'closing', 'on': 'open', 'off': 'closed'}
-        return {'state': mapping.get(value, state.get('state', 'unknown')), 'external_request_sent': True, 'raw': value}
+        return {'state': mapping.get(value, state.get('state', 'unknown')), 'measured': value in mapping, 'external_request_sent': True, 'raw': value}
 
 
 class TuyaLocal:
@@ -488,11 +488,11 @@ class TuyaLocal:
     async def status(self, state):
         result = await self._call(lambda device: device.status())
         values = result.get('dps', {}) if isinstance(result, dict) else {}
-        current = state.get('state', 'unknown')
+        read = None
         if self.driver.status_dp and str(self.driver.status_dp) in values:
             value = values[str(self.driver.status_dp)]
-            current = 'open' if value in (True, 'open', 'opened', 1) else 'closed' if value in (False, 'close', 'closed', 0) else current
-        return {'state': current, 'external_request_sent': True, 'values': {str(k): values[k] for k in list(values)[:20]},
+            read = 'open' if value in (True, 'open', 'opened', 1) else 'closed' if value in (False, 'close', 'closed', 0) else None
+        return {'state': read or state.get('state', 'unknown'), 'measured': read is not None, 'external_request_sent': True, 'values': {str(k): values[k] for k in list(values)[:20]},
                 'protocol': self.version}
 
 
@@ -547,7 +547,7 @@ class Controller:
     """Process-wide gate state: last known position, cooldown, pending confirmations."""
 
     def __init__(self):
-        self.state = {'state': 'unknown', 'changed': None, 'last_action': None, 'last_result': None}
+        self.state = {'state': 'unknown', 'changed': None, 'last_action': None, 'last_result': None, 'measured': False}
         self.last_command = 0.0
         self.pending: dict[str, tuple[str, float]] = {}
         self.lock = asyncio.Lock()
@@ -588,6 +588,20 @@ class Controller:
     def cancel(self, key):
         return self.pending.pop(key, None) is not None
 
+    async def observe(self, config, revision):
+        """The state really read from the gate, else 'unknown'. For looks nobody asked for: while a one-button gate may still
+        move, it is not read, because a sensor of one end would then hide the movement and "stop" would be refused."""
+        driver = self.driver(config, revision)
+        async with self.lock:
+            if self.moving_revision == revision and time.time() < self.running_until:
+                return 'unknown'
+            try:
+                result = await driver.status(self.settle(config))
+            except (httpx.HTTPError, network.NetworkDenied, TimeoutError, ValueError, OSError, HTTPException):
+                return 'unknown'
+            self.state.update(state=result['state'], measured=result.get('measured', False))
+        return result['state'] if result.get('measured') else 'unknown'
+
     async def execute(self, config, revision, action, *, source, actor, c_factory, audit, confirm_key=None, confirm_token=None):
         if action not in ACTIONS:
             raise HTTPException(422, 'Unknown gate action')
@@ -604,7 +618,7 @@ class Controller:
                     raise
                 except (httpx.HTTPError, network.NetworkDenied, TimeoutError, ValueError, OSError):
                     raise HTTPException(502, 'Gate controller is unreachable') from None
-                self.state['state'] = result['state']
+                self.state.update(state=result['state'], measured=result.get('measured', False))
             return self.describe(config, result)
         if action == 'stop' and config.pulse and not separate_stop(config):
             # One button (owner, 2026-12-28): pressing it during movement stops the gate, but the same press starts a standing
@@ -661,7 +675,7 @@ class Controller:
                 self.moving_until = now + config.travel_seconds * SURELY_MOVING
             self.midway = running or action == 'stop'
             self.running_until = now + config.travel_seconds if action == 'toggle' else 0.0
-        self.state.update(state=result['state'], changed=time.time(), last_action=action, last_result=outcome)
+        self.state.update(state=result['state'], measured=False, changed=time.time(), last_action=action, last_result=outcome)
         with c_factory() as c:
             record(c, action, source, actor, outcome, {'driver': config.driver, 'external_request_sent': result['external_request_sent']})
             audit(c, 'gate.command', {'action': action, 'source': source, 'driver': config.driver, 'live': driver.live})
@@ -669,8 +683,11 @@ class Controller:
 
     def describe(self, config: GateConfig, result=None):
         state = self.settle(config)
-        data = {'name': config.name, 'driver': config.driver, 'live': DRIVERS.get(config.driver, Simulator).live if config.driver != 'disabled' else False,
-                'state': state['state'], 'state_label': LABELS.get(state['state'], state['state']), 'changed': state['changed'],
+        live = DRIVERS.get(config.driver, Simulator).live if config.driver != 'disabled' else False
+        # Not read: only what the last command should have done. A remote, or a stop on the way, changes it unseen.
+        guess = 'prawdopodobnie ' if live and not state['measured'] and state['state'] in ('open', 'closed') else ''
+        data = {'name': config.name, 'driver': config.driver, 'live': live,
+                'state': state['state'], 'measured': state['measured'], 'state_label': guess + LABELS.get(state['state'], state['state']), 'changed': state['changed'],
                 'last_action': state['last_action'], 'require_confirmation': config.require_confirmation, 'pulse': config.pulse}
         if result and 'raw' in result:
             data['raw'] = result['raw']

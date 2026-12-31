@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, Flame, PhoneCall, RefreshCw, Settings2, X, Power } from 'lucide-react'
+import { AudioLines, Bot, Camera, Check, CircleAlert, ClipboardList, DoorOpen, Eye, Flame, PhoneCall, RefreshCw, Settings2, X, Power, Thermometer } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ApiError } from '../../api'
 import { FieldLabel } from '../../components/HelpTip'
@@ -10,6 +10,7 @@ import { LiveSettings } from '../live/LiveSettings'
 import { LiveRules } from '../live/LiveRules'
 import { PhoneSettings } from '../phone/PhoneSettings'
 import { HeatingSettings } from '../heating/HeatingSettings'
+import { SensorsSettings } from '../sensors/SensorsSettings'
 import { SwitchesSettings } from '../switches/SwitchesSettings'
 import { VoiceSettings } from '../voice/VoiceSettings'
 import { CameraSettings } from '../cameras/CamerasPanel'
@@ -155,6 +156,7 @@ const TABS = [
   { id: 'gate', label: 'Brama', icon: <DoorOpen /> },
   { id: 'heating', label: 'Ogrzewanie', icon: <Flame /> },
   { id: 'switches', label: 'Urządzenia', icon: <Power /> },
+  { id: 'sensors', label: 'Czujniki', icon: <Thermometer /> },
   { id: 'autologika', label: 'AutoLogika', icon: <ClipboardList /> },
   { id: 'cameras', label: 'Kamery', icon: <Camera /> },
   { id: 'voice', label: 'Głos', icon: <AudioLines /> },
@@ -189,6 +191,7 @@ export function SettingsPanel(props: Props) {
               <LiveRules key={'rules-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               <WebAnswerSettings key={'web-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} /></>
               : tab === 'heating' ? <HeatingSettings key={'heating-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
+              : tab === 'sensors' ? <SensorsSettings key={'sensors-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : tab === 'switches' ? <SwitchesSettings key={'switches-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : tab === 'phone' ? <PhoneSettings key={'phone-' + props.credential} credential={props.credential} onUnauthorized={props.onUnauthorized} />
               : <AssistantSettings {...props} />}

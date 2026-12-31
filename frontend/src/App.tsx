@@ -17,12 +17,14 @@ import { VoicePanel } from './features/voice/VoicePanel'
 import { LivePanel } from './features/live/LivePanel'
 import { CallHistory, TasksPanel } from './features/live/LiveMemory'
 import { GateTile } from './features/gate/GateTile'
+import { SensorsTile } from './features/sensors/SensorsTile'
 import { SwitchesTile } from './features/switches/SwitchesTile'
 import { AutomationsPanel } from './features/automations/AutomationsPanel'
 import { MemoryPanel } from './features/memory/MemoryPanel'
 import { TelephonyPanel } from './features/telephony/TelephonyPanel'
 import { NotificationsPanel } from './features/notifications/NotificationsPanel'
 import { ReportSettings } from './features/notifications/ReportSettings'
+import { WatchSettings } from './features/notifications/WatchSettings'
 import { PushDevices } from './features/notifications/PushDevices'
 import { SecurityPanel } from './features/security/SecurityPanel'
 import { ChangesPanel } from './features/changes/ChangesPanel'
@@ -193,6 +195,7 @@ function Dashboard({ snapshot, role, credential, onUnauthorized }: { snapshot: S
       {role === 'owner' && <UnresolvedIntakes credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <RoutineTile credential={credential} onUnauthorized={onUnauthorized} />}
       {role === 'owner' && <SwitchesTile credential={credential} onUnauthorized={onUnauthorized} />}
+      {role === 'owner' && <SensorsTile credential={credential} onUnauthorized={onUnauthorized} />}
       <section className="panel" aria-labelledby="current-state-title"><h2 className="panel-heading" id="current-state-title"><Activity aria-hidden="true" />Stan systemu</h2><p className="panel-description">Gotowość Core i bieżące ustawienia. To nie jest potwierdzenie połączenia z usługami zewnętrznymi.</p><ul className="status-list">
         <StatusRow title="Core" description="Konfiguracja i lokalna baza danych" badge={ready ? 'Gotowy' : 'Wymaga uwagi'} tone={ready ? 'tone-good' : 'tone-warning'} />
         <StatusRow title="Tryb rozmów" description={status.settings.model === 'demo' ? 'Odpowiedzi demonstracyjne' : 'Wybrany dostawca '+(status.settings.model === 'openai' ? 'OpenAI (chmura)' : 'Ollama')+'; model wymaga sprawdzenia'} badge={status.settings.model === 'demo' ? 'DEMO' : status.settings.model === 'openai' ? 'OpenAI' : 'Ollama'} tone="tone-warning" />
@@ -392,7 +395,7 @@ export default function App() {
           view === 'automations' ? <AutomationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'memory' ? <MemoryPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'telephony' ? <TelephonyPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          view === 'notifications' ? <><NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /><ReportSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><PushDevices credential={session.credential} onUnauthorized={privateUnauthorized} /></> :
+          view === 'notifications' ? <><NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /><ReportSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><WatchSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><PushDevices credential={session.credential} onUnauthorized={privateUnauthorized} /></> :
           view === 'changes' ? <ChangesPanel credential={session.credential} onUnauthorized={privateUnauthorized} onStatusChanged={() => { void refresh() }} /> :
           view === 'security' ? <SecurityPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           snapshot ? view === 'dashboard' ? <Dashboard snapshot={snapshot} role={session.identity.role} credential={session.credential} onUnauthorized={privateUnauthorized} /> : <System session={session} snapshot={snapshot} onUnauthorized={privateUnauthorized} /> : <section className="loading-state" aria-live="polite">{busyRefresh ? <><RefreshCw className="spin" aria-hidden="true" /><p>Odczytywanie danych instalacji…</p></> : <><CircleAlert aria-hidden="true" /><p>Dane są chwilowo niedostępne. Możesz spróbować ponownie.</p></>}</section>}

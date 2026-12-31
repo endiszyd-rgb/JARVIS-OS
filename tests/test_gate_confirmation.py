@@ -355,6 +355,24 @@ def test_a_configured_but_unchecked_stop_signal_is_not_replaced_by_the_button(mo
     assert button.sent == ['stop']
 
 
+def test_a_look_nobody_asked_for_does_not_take_away_the_stop(monkeypatch):
+    """CL-504 looks at the gate every few minutes; it must neither read nor touch a one-button gate that may still move."""
+    button, reads = Button(monkeypatch, cooldown_seconds=0).from_the_end(), []
+
+    async def status(state):
+        reads.append(1)
+        return {'state': 'closed', 'measured': True, 'external_request_sent': False}
+
+    button.status = status
+    look = lambda: asyncio.run(button.controller.observe(button.config, button.revision))  # noqa: E731
+    button.run('toggle')
+    button.now += 2
+    assert look() == 'unknown' and reads == []
+    assert button.run('stop', 1)['gate']['state'] == 'stopped'
+    button.now += 60
+    assert look() == 'closed' and reads == [1]
+
+
 @pytest.mark.parametrize('seen', ['closed', 'open'])
 def test_a_position_sensor_does_not_hide_a_movement(monkeypatch, seen):
     """A sensor of one end says "closed" all the way, so reading it must not make a moving gate look like a standing one."""

@@ -1,0 +1,5 @@
+.sensor-value { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.sensor-value.is-old { grid-column: 2 / -1; margin-top: -8px; text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); }
+@media (max-width: 480px) { .sensor-value { grid-column: 2; text-align: left; } }
+.sensor-alert { display: grid; gap: 14px; }
+.switches-settings .sensor-alert input[type="time"] { display: block; width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid #344153; border-radius: 8px; background: #0f1620; color: var(--text); font-size: 14px; color-scheme: dark; }

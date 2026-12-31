@@ -9,9 +9,45 @@
 - Klucze połączenia są w bazie zaszyfrowane, więc sama baza ani jej kopia nie wystarczą, by połączyć się z AutoLogiką. Na Windows szyfruje je system dla tego konta, na Raspberry i w Dockerze osobny plik `.link-key` obok bazy, którego kopie nie zawierają. Po przeniesieniu bazy na inny komputer albo odtworzeniu karty trzeba połączyć programy od nowa; panel to powie.
 - Gdy komputer z AutoLogiką zmieni adres na inny z tych, które były w kodzie, JARVIS sam go znajdzie. Przy zupełnie nowym adresie trzeba sparować ponownie.
 
-Wykonane kontrole: pytest **1715 PASS / 90 skip** na Windows, w pięciu równoległych częściach (`tests/test_bridge_link.py`, nowe), vitest 253, typecheck, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki i po zajętym porcie, odłączenie, drugie parowanie.
+Wykonane kontrole: pytest **1715 PASS / 90 skip** na Windows, w pięciu równoległych częściach (`tests/test_bridge_link.py`, nowe), vitest 253, typecheck, build i `pip check` PASS. Po dołączeniu głównej wersji z CL-504 i CL-303 (2026-12-31): pytest **1797 PASS / 90 skip**, vitest 263, build i `pip check` PASS. Próba obu prawdziwych programów na jednym komputerze i pustej bazie: parowanie przez ekran AutoLogiki, przyjęcie zapisane przyciskiem, powrót połączenia po ponownym uruchomieniu AutoLogiki i po zajętym porcie, odłączenie, drugie parowanie.
 
 Ograniczenia: NOT_RUN przez zaporę między dwoma komputerami, na Raspberry, z prawdziwą bazą warsztatu, Gemini i Siri. Wymaga AutoLogiki z parowaniem (nie ma go w wydaniu 1.1.28). Szyfrowanie kluczy nie chroni przed programem uruchomionym na tym samym koncie Windows ani przed kimś, kto ma całą kartę Raspberry. Po zgubieniu komputera albo karty odłącz JARVIS-a w AutoLogice.
+
+## Niewydane — powiadomienia z czujników, CL-303 część 2 (2026-12-31)
+
+- Ustawienia → Czujniki: przy każdym czujniku można włączyć powiadomienie na telefon: temperatura poniżej albo powyżej granicy, otwarte drzwi, ruch, alarm. Opcjonalnie dopiero po podanym czasie („drzwi otwarte 10 min”) i tylko w podanych godzinach („od 20:00 do 06:00”). Domyślnie wyłączone.
+- Osobny wybór: powiadom, gdy czujnik przestanie odpowiadać. Zerwane połączenie z brokerem to jedna wiadomość, a nie osobna dla każdego czujnika. O ciszy JARVIS mówi najwyżej raz na 6 godzin.
+- Bez zalewania telefonu: powiadomienie przychodzi raz, a następne dopiero, gdy stan naprawdę minął, i nie wcześniej niż po 15 minutach. Nieaktualna temperatura nie wywołuje powiadomienia o mrozie. Po uśpieniu komputera czas liczy się od nowa.
+- Każde powiadomienie zostaje też na liście w widoku Powiadomienia. JARVIS nadal niczego nie wysyła przez MQTT.
+- **Poprawki po przeglądzie kodu:** czujnik, który nie wrócił po awarii brokera, jest zgłaszany; czujnik nadający rzadko nie wysyła wiadomości po każdym odczycie; przy drzwiach, ruchu i alarmie powiadomienie o braku odpowiedzi wymaga tematu dostępności, bo bez niego nic by nie dawało.
+
+Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`), vitest 249, typecheck i build PASS. Po poprawkach z przeglądu: testy czujników 63 PASS oraz pełny zestaw na lokalnej gałęzi próbnej łączącej szkice 32, 33 i 34 (pytest **1797 PASS / 90 skip**, vitest 263). Test wieku odczytu nie zależy już od zaokrąglenia zegara na Windows. Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
+
+Ograniczenia: NOT_RUN na prawdziwym telefonie i z prawdziwymi czujnikami. Po ponownym uruchomieniu JARVIS-a trwający stan zostanie zgłoszony jeszcze raz. Bez prądu, internetu, brokera albo JARVIS-a powiadomienie nie przyjdzie, więc to nie jest system alarmowy.
+
+## Niewydane — czujniki przez MQTT, CL-303 część 1 (2026-12-30)
+
+- Ustawienia → Czujniki: JARVIS odczytuje temperaturę, wilgotność, drzwi i okna, ruch oraz alarmy z brokera MQTT (ESPHome, Zigbee2MQTT, Tasmota). „Zapisz i znajdź czujniki” pokazuje te, które same się ogłosiły; właściciel wybiera, które dodać. Domyślnie wyłączone.
+- Odczyty są na Pulpicie i w widoku Warsztat, a głosem: „Jarvis, ile jest stopni na hali?”.
+- Tylko odczyt: JARVIS nie umie niczego wysłać przez MQTT, więc żadne ustawienie czujnika nie ruszy urządzenia. Brama i palnik nie korzystają z tych odczytów.
+- Stary odczyt, odczyt zapamiętany przez brokera i zerwane połączenie są nazwane wprost, nigdy podane jako stan obecny. Tekst przysłany przez urządzenie nie trafia do rozmowy: liczy się tylko liczba w rozsądnym zakresie albo ustalone słowo.
+
+Wykonane kontrole: pytest **1720 PASS / 90 skip** na Windows, w czterech równoległych częściach (`tests/test_sensors.py`, 33, na atrapie brokera: zerwane połączenie, milczący broker, stary stan, fałszywe urządzenie), vitest 248, typecheck i build PASS. Klient MQTT sprawdzony też z niezależnym brokerem amqtt.
+
+Ograniczenia: NOT_RUN z prawdziwym Mosquitto, ESPHome, Zigbee2MQTT i Gemini. Połączenie z brokerem nie jest szyfrowane, więc tylko w sieci warsztatu. Hasło brokera leży w bazie jak pozostałe ustawienia. Czujniki przeliczane wzorem Home Assistant są pomijane. To nie jest system alarmowy.
+
+## Niewydane — JARVIS sam zwraca uwagę, CL-504 (2026-12-29)
+
+- **Otwarta brama** dłużej niż ustawiony czas, a po godzinach już po 10 minutach. Powiadomienie dodaje, że działa ogrzewanie.
+- **Włączone po godzinach:** wybrane światła i urządzenia oraz ogrzewanie. Grzanie na czas jest pomijane, bo samo się skończy.
+- **Komputer JARVIS-a:** mało miejsca, przegrzanie, słaby zasilacz, brak kopii.
+- Ustawienia: Powiadomienia → JARVIS sam zwróci uwagę. Domyślnie wszystko jest wyłączone. JARVIS sprawdza co 5 minut, mówi raz i niczego sam nie przełącza. Nieudany odczyt nie znaczy ani „otwarte”, ani „zamknięte”.
+- Bramy na jeden przycisk JARVIS nie odczytuje sam z siebie, dopóki może jeszcze jechać. Inaczej taki odczyt odebrałby możliwość zatrzymania jej głosem.
+- **Poprawka raportu wieczornego i procedury zamykania:** brama bez czujnika miała po wysłaniu „zamknij” stan zapamiętany i raport mówił „Sprawdzone: brama zamknięta”, choć nikt tego nie odczytał. Teraz mówi „Nie wiem, czy brama jest zamknięta”, a w panelu i w rozmowie stan ma dopisek „prawdopodobnie”.
+
+Wykonane kontrole: `pytest -q` **1719 PASS / 77 skip** (`tests/test_watch.py`, 18), vitest 249, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+
+Ograniczenia: NOT_RUN z prawdziwą bramą, czujnikiem, światłami, palnikiem i telefonem. Bez czujnika położenia JARVIS nie ostrzeże o otwartej bramie. Zamknięcia i ponownego otwarcia między dwoma sprawdzeniami nie zauważy. Po restarcie trwający problem zgłosi jeszcze raz.
 
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 
