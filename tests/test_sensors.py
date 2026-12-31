@@ -173,7 +173,7 @@ def test_an_old_reading_says_how_old_it_is(client, broker, monkeypatch):
     until(lambda: by_id(client)['hall1']['state'] == 'ok')
     monitor = client.app.state.sensors
     now = monitor.clock()
-    monkeypatch.setattr(monitor, 'clock', lambda: now + 7 * 60)
+    monkeypatch.setattr(monitor, 'clock', lambda: now + 7 * 60 + 1)
     assert by_id(client)['hall1'] == {**HALL_VIEW, 'state': 'old', 'value': 19.0, 'text': 'ostatnio 19 °C, 7 min temu'}
 
 

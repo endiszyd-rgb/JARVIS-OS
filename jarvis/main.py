@@ -30,7 +30,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import logging
 log=logging.getLogger("jarvis.main")
-from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, active_order, intake_draft, intake_journal, switches, host, db_check, sensors
+from . import plugins as transports, home, whatsapp, voice, recall, telephony, reception, reception_ai, memory_policy, memory_auto, audio_sessions, telephony_transport, gate, intents, cameras, go2rtc as go2rtc_runtime, web_answer, live_voice, live_memory, wake, text_agent, tool_catalog, phone, burner, routine, report, watch, active_order, intake_draft, intake_journal, switches, host, db_check, sensors
 from .body_limit import BodyLimit
 from . import push
 from .runtime_config import RuntimeConfig, readiness
@@ -204,12 +204,12 @@ def create_app(db_path=None, api_key=None):
                 host.restored_told(dbfile)
         await asyncio.to_thread(told)
         alive=asyncio.create_task(host.watchdog())
-        app.state.reporter.start()
+        app.state.reporter.start(); app.state.watcher.start()
         await app.state.sensors.start()
         try:yield
         finally:
             alive.cancel()
-            await app.state.reporter.stop()
+            await app.state.reporter.stop(); await app.state.watcher.stop()
             await app.state.sensors.stop()
             if heating is not None: await heating.stop()
             await app.state.notifier.stop()
@@ -2439,11 +2439,11 @@ def create_app(db_path=None, api_key=None):
         _,devices,heating=routine_parts()
         return any(d.enabled for d in devices) or heating.enabled and not heating.ready()
 
-    async def gate_now(source):
+    async def gate_now():
         """State read from the real gate, 'unknown' when it does not tell, None when there is no gate."""
-        with db() as c: gate_config,_=gate.load(c)
+        with db() as c: gate_config,revision=gate.load(c)
         if gate_config.driver in ('disabled','simulator'): return None
-        try: return (await asyncio.wait_for(run_gate('status',source),5)).get('state','unknown')
+        try: return await asyncio.wait_for(gate_controller.observe(gate_config,revision),5)
         except (HTTPException,asyncio.TimeoutError): return 'unknown'
 
     async def run_routine(action,source):
@@ -2465,7 +2465,7 @@ def create_app(db_path=None, api_key=None):
             else: steps.append((device.name,switch(device)))
         if heating.enabled and not heating.ready() and (part.heat_off if closing else part.heat): steps.append(('Ogrzewanie',heat()))
         done,problems=await routine.gather(steps,routine_running)
-        state=await gate_now(source)
+        state=await gate_now()
         result={'wykonano':done or ['Nic nie jest ustawione do '+('wyłączenia' if closing else 'włączenia')] if not problems+left else done,'nie_wykonano':problems+left}
         remark=routine.gate_remark(closing,state)
         if remark: result['brama']=remark
@@ -2499,7 +2499,7 @@ def create_app(db_path=None, api_key=None):
         if burning:
             seen=await burner_monitor.poll_once(heating)
             heat={'online':seen is not None,'on':bool(seen and (seen['armed'] or seen['running'])),'target':seen['target'] if seen else None}
-        return report.evening(devices=states,heating=heat,gate=await gate_now('raport'),tasks=tasks_open,today=today,problems=problems)
+        return report.evening(devices=states,heating=heat,gate=await gate_now(),tasks=tasks_open,today=today,problems=problems)
 
     def store_report(c,kind,text):
         c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),report.TITLES[kind]+': '+text,time.time())); audit(c,'report.sent',{'kind':kind})
@@ -2532,6 +2532,46 @@ def create_app(db_path=None, api_key=None):
     @api.post('/reports/show',dependencies=[Depends(auth)])
     async def reports_show(body:ReportShow):
         return {'text':await make_report(body.ktory)}
+
+    # ---- JARVIS speaks up by himself (CL-504) ----
+    async def look_around(late_now):
+        def read():
+            with db() as c: return watch.load(c)[0],switches.load(c)[0].devices,burner.load(c)[0]
+        settings,devices,heating=await run_in_threadpool(read)
+        late=late_now(settings); heat=None
+        if heating.enabled and not heating.ready() and (late or settings.brama.enabled):
+            seen=await run_in_threadpool(burner_monitor.snapshot,heating); state=seen['state']
+            heat={'on':bool(state['armed'] or state['running']) if seen['online'] else None,'timer':bool(seen['timer'])}
+        async def state_of(device):
+            try: return await asyncio.wait_for(read_switch(device),12)
+            except Exception: return None  # noqa: BLE001 - unknown, neither on nor off
+        chosen=routine.chosen(settings.po_godzinach,devices) if late else []
+        states=await asyncio.gather(*(state_of(d) for d in chosen))
+        return watch.facts(settings,late=late,gate=await gate_now() if settings.brama.enabled else None,
+                           devices=[(d.id,d.name,on) for d,on in zip(chosen,states)],heating=heat,
+                           problems=(await run_in_threadpool(host.report,dbfile.parent))['problems'] if settings.komputer.enabled else [])
+
+    def store_watch(group,text):
+        with db() as c:
+            c.execute('INSERT INTO notifications VALUES(?,?,?)',(str(uuid.uuid4()),watch.TITLES[group]+': '+text,time.time())); audit(c,'watch.told',{'kind':group})
+
+    def send_watch(group,text):
+        notifier.alarm(watch.TITLES[group],report.short(text),tag='watch-'+group,view='gate' if group==watch.GATE else 'notifications')
+
+    app.state.watcher=watch.Watcher(look_around,store_watch,send_watch,available=dbfile.exists)
+
+    @api.get('/config/watch',dependencies=[Depends(auth)])
+    def watch_read():
+        with db() as c: (settings,revision),devices,heating,gate_config=watch.load(c),switches.load(c)[0].devices,burner.load(c)[0],gate.load(c)[0]
+        return {'config':settings.model_dump(),'revision':revision,'devices':[{'id':d.id,'name':d.name,'kind':d.kind} for d in devices if d.enabled],
+                'heating':heating.enabled and not heating.ready(),'gate':gate_config.driver not in ('disabled','simulator')}
+
+    @api.put('/config/watch',dependencies=[Depends(auth)])
+    def watch_write(body:ReportsUpdate):
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            watch.save(c,body.config,body.revision); audit(c,'watch.config_changed',{})
+        return watch_read()
 
     @api.get('/routines',dependencies=[Depends(auth)])
     def routines_read():

@@ -24,6 +24,7 @@ import { MemoryPanel } from './features/memory/MemoryPanel'
 import { TelephonyPanel } from './features/telephony/TelephonyPanel'
 import { NotificationsPanel } from './features/notifications/NotificationsPanel'
 import { ReportSettings } from './features/notifications/ReportSettings'
+import { WatchSettings } from './features/notifications/WatchSettings'
 import { PushDevices } from './features/notifications/PushDevices'
 import { SecurityPanel } from './features/security/SecurityPanel'
 import { ChangesPanel } from './features/changes/ChangesPanel'
@@ -392,7 +393,7 @@ export default function App() {
           view === 'automations' ? <AutomationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'memory' ? <MemoryPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           view === 'telephony' ? <TelephonyPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
-          view === 'notifications' ? <><NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /><ReportSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><PushDevices credential={session.credential} onUnauthorized={privateUnauthorized} /></> :
+          view === 'notifications' ? <><NotificationsPanel credential={session.credential} onUnauthorized={privateUnauthorized} /><ReportSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><WatchSettings credential={session.credential} onUnauthorized={privateUnauthorized} /><PushDevices credential={session.credential} onUnauthorized={privateUnauthorized} /></> :
           view === 'changes' ? <ChangesPanel credential={session.credential} onUnauthorized={privateUnauthorized} onStatusChanged={() => { void refresh() }} /> :
           view === 'security' ? <SecurityPanel credential={session.credential} onUnauthorized={privateUnauthorized} /> :
           snapshot ? view === 'dashboard' ? <Dashboard snapshot={snapshot} role={session.identity.role} credential={session.credential} onUnauthorized={privateUnauthorized} /> : <System session={session} snapshot={snapshot} onUnauthorized={privateUnauthorized} /> : <section className="loading-state" aria-live="polite">{busyRefresh ? <><RefreshCw className="spin" aria-hidden="true" /><p>Odczytywanie danych instalacji…</p></> : <><CircleAlert aria-hidden="true" /><p>Dane są chwilowo niedostępne. Możesz spróbować ponownie.</p></>}</section>}

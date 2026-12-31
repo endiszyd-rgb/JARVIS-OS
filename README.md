@@ -6,7 +6,7 @@
 - Każde powiadomienie zostaje też na liście w widoku Powiadomienia. JARVIS nadal niczego nie wysyła przez MQTT.
 - **Poprawki po przeglądzie kodu:** czujnik, który nie wrócił po awarii brokera, jest zgłaszany; czujnik nadający rzadko nie wysyła wiadomości po każdym odczycie; przy drzwiach, ruchu i alarmie powiadomienie o braku odpowiedzi wymaga tematu dostępności, bo bez niego nic by nie dawało.
 
-Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`), vitest 249, typecheck i build PASS. Po poprawkach z przeglądu: testy czujników 63 PASS oraz pełny zestaw na lokalnej gałęzi próbnej łączącej szkice 32, 33 i 34 (pytest **1797 PASS / 90 skip**, vitest 263). Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
+Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`), vitest 249, typecheck i build PASS. Po poprawkach z przeglądu: testy czujników 63 PASS oraz pełny zestaw na lokalnej gałęzi próbnej łączącej szkice 32, 33 i 34 (pytest **1797 PASS / 90 skip**, vitest 263). Test wieku odczytu nie zależy już od zaokrąglenia zegara na Windows. Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
 
 Ograniczenia: NOT_RUN na prawdziwym telefonie i z prawdziwymi czujnikami. Po ponownym uruchomieniu JARVIS-a trwający stan zostanie zgłoszony jeszcze raz. Bez prądu, internetu, brokera albo JARVIS-a powiadomienie nie przyjdzie, więc to nie jest system alarmowy.
 
@@ -20,6 +20,19 @@ Ograniczenia: NOT_RUN na prawdziwym telefonie i z prawdziwymi czujnikami. Po pon
 Wykonane kontrole: pytest **1720 PASS / 90 skip** na Windows, w czterech równoległych częściach (`tests/test_sensors.py`, 33, na atrapie brokera: zerwane połączenie, milczący broker, stary stan, fałszywe urządzenie), vitest 248, typecheck i build PASS. Klient MQTT sprawdzony też z niezależnym brokerem amqtt.
 
 Ograniczenia: NOT_RUN z prawdziwym Mosquitto, ESPHome, Zigbee2MQTT i Gemini. Połączenie z brokerem nie jest szyfrowane, więc tylko w sieci warsztatu. Hasło brokera leży w bazie jak pozostałe ustawienia. Czujniki przeliczane wzorem Home Assistant są pomijane. To nie jest system alarmowy.
+
+## Niewydane — JARVIS sam zwraca uwagę, CL-504 (2026-12-29)
+
+- **Otwarta brama** dłużej niż ustawiony czas, a po godzinach już po 10 minutach. Powiadomienie dodaje, że działa ogrzewanie.
+- **Włączone po godzinach:** wybrane światła i urządzenia oraz ogrzewanie. Grzanie na czas jest pomijane, bo samo się skończy.
+- **Komputer JARVIS-a:** mało miejsca, przegrzanie, słaby zasilacz, brak kopii.
+- Ustawienia: Powiadomienia → JARVIS sam zwróci uwagę. Domyślnie wszystko jest wyłączone. JARVIS sprawdza co 5 minut, mówi raz i niczego sam nie przełącza. Nieudany odczyt nie znaczy ani „otwarte”, ani „zamknięte”.
+- Bramy na jeden przycisk JARVIS nie odczytuje sam z siebie, dopóki może jeszcze jechać. Inaczej taki odczyt odebrałby możliwość zatrzymania jej głosem.
+- **Poprawka raportu wieczornego i procedury zamykania:** brama bez czujnika miała po wysłaniu „zamknij” stan zapamiętany i raport mówił „Sprawdzone: brama zamknięta”, choć nikt tego nie odczytał. Teraz mówi „Nie wiem, czy brama jest zamknięta”, a w panelu i w rozmowie stan ma dopisek „prawdopodobnie”.
+
+Wykonane kontrole: `pytest -q` **1719 PASS / 77 skip** (`tests/test_watch.py`, 18), vitest 249, typecheck i build PASS, podgląd w Chrome na komputerze i w szerokości telefonu, z symulatorem urządzeń.
+
+Ograniczenia: NOT_RUN z prawdziwą bramą, czujnikiem, światłami, palnikiem i telefonem. Bez czujnika położenia JARVIS nie ostrzeże o otwartej bramie. Zamknięcia i ponownego otwarcia między dwoma sprawdzeniami nie zauważy. Po restarcie trwający problem zgłosi jeszcze raz.
 
 ## Niewydane — raport poranny i wieczorny, CL-502 (2026-12-29)
 
