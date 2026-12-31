@@ -1,10 +1,10 @@
 ## Niewydane — czujniki przy zamykaniu warsztatu, CL-303 część 3 (2026-12-31)
 
 - „Zamykam warsztat” (panel i głos) oraz raport wieczorny mówią o otwartych drzwiach i oknach oraz o alarmie z czujnika. Właściciel wybiera czujniki: Ustawienia → Czujniki → „Sprawdzaj przy zamykaniu warsztatu i w raporcie wieczornym”. Domyślnie wyłączone.
-- Nieaktualny odczyt nigdy nie jest podany jako „zamknięte”. Trafia do „Do sprawdzenia” razem z tym, co ostatnio wiadomo, np. „Okno hala (ostatnio zamknięte, 50 min temu)”.
+- Nieaktualny odczyt nigdy nie jest podany jako „zamknięte”. Trafia do „Czujniki do sprawdzenia” razem z tym, co ostatnio wiadomo, np. „Okno hala (ostatnio zamknięte, 50 min temu)”.
 - JARVIS tylko mówi. Niczego przy tym nie zamyka i nie włącza.
 
-Wykonane kontrole: pytest **1778 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensors_closing.py`, 9), vitest 255, typecheck, build i `pip check` PASS.
+Wykonane kontrole: pytest **1778 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensors_closing.py`, 9), vitest 255, typecheck, build i `pip check` PASS. Ustawienia i wynik zamykania obejrzane na ekranie komputera.
 
 Ograniczenia: NOT_RUN z prawdziwymi czujnikami i Gemini. Czujnik drzwi bez tematu dostępności po czasie „Aktualny przez” zawsze trafi do sprawdzenia, bo JARVIS nie wie, czy jeszcze działa.
 

@@ -227,7 +227,7 @@ class Closing:
     def lines(self):
         said = [f"{title}: {', '.join(names)}." for title, names in (('Alarm', self.alarms), ('Otwarte', self.open)) if names]
         if self.unsure:
-            said.append('Do sprawdzenia: ' + ', '.join(f"{', '.join(names)} ({text})" for text, names in self.unsure.items()) + '.')
+            said.append('Czujniki do sprawdzenia: ' + ', '.join(f"{', '.join(names)} ({text})" for text, names in self.unsure.items()) + '.')
         return said
 
     def clear(self):

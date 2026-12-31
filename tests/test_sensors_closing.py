@@ -53,12 +53,12 @@ def test_all_clear_only_when_every_sensor_is_current():
 def test_what_is_not_known_for_sure_is_never_called_closed(reading, text):
     found = monitor(DOOR, WINDOW, readings={'door1': (False, 10_000.0, False), **({'okno1': reading} if reading else {})}).at_closing()
     line, = found.lines()
-    assert line.startswith('Do sprawdzenia: Okno hala (') and text in line and 'zamknięte, ' not in evening(found).replace(text, '')
+    assert line.startswith('Czujniki do sprawdzenia: Okno hala (') and text in line and 'zamknięte, ' not in evening(found).replace(text, '')
 
 
 def test_a_lost_broker_means_nothing_is_known():
     line, = monitor(DOOR, FLOOD, connected=False).at_closing().lines()
-    assert line == 'Do sprawdzenia: Drzwi biuro, Zalanie kotłownia (brak połączenia z brokerem).'
+    assert line == 'Czujniki do sprawdzenia: Drzwi biuro, Zalanie kotłownia (brak połączenia z brokerem).'
 
 
 def test_closing_the_workshop_names_the_open_door(client, box, broker):  # noqa: F811
