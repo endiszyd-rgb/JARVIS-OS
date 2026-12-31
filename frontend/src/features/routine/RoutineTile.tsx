@@ -6,7 +6,7 @@ import './routine.css'
 type Action = 'otworz' | 'zamknij'
 interface Config { otworz: { devices: string[] | null; heat: boolean; target: number }; zamknij: { devices: string[] | null; heat_off: boolean } }
 interface Routines { config: Config; revision: number; devices: { id: string; name: string; kind: string }[]; heating: boolean }
-interface Result { action: Action; wykonano: string[]; nie_wykonano: string[]; brama?: string }
+interface Result { action: Action; wykonano: string[]; nie_wykonano: string[]; brama?: string; czujniki?: string[] }
 
 /** Start and end of the workday in one click. Hidden until there is something to switch. The gate is only reported. */
 export function RoutineTile({ credential, onUnauthorized }: { credential: string; onUnauthorized: () => void }) {
@@ -65,6 +65,7 @@ export function RoutineTile({ credential, onUnauthorized }: { credential: string
     {error && <p className="form-error" role="alert">{error}</p>}
     {result && <div role="status" className="routine-result">
       {result.nie_wykonano.length > 0 && <><p className="routine-warning"><strong>Do sprawdzenia</strong></p><ul>{result.nie_wykonano.map(text => <li key={text} className="routine-warning">{text}</li>)}</ul></>}
+      {result.czujniki?.map(text => <p key={text} className="routine-warning">{text}</p>)}
       {result.brama && <p>{result.brama} {result.action === 'zamknij' && result.brama !== 'Brama jest zamknięta.' && <a href="#/gate">Przejdź do bramy</a>}</p>}
       <ul>{result.wykonano.map(text => <li key={text}>{text}</li>)}</ul></div>}
     {draft && <div className="routine-settings">{part('otworz', 'Przy otwieraniu')}{part('zamknij', 'Przy zamykaniu')}

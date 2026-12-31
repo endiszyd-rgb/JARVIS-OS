@@ -62,6 +62,7 @@ class Sensor(Strict):
     availability_topic: str = Field(default='', max_length=300)
     max_age_minutes: int = Field(default=30, ge=1, le=1440)
     alert: sensor_alerts.Alert = Field(default_factory=sensor_alerts.Alert)
+    closing: bool = False   # a door, window or alarm named when the workshop is closed and in the evening report
 
     @field_validator('name')
     @classmethod
@@ -212,6 +213,28 @@ def _ago(seconds):
     return f'{minutes} min temu' if minutes < 120 else f'{minutes // 60} godz. temu'
 
 
+class Closing:
+    """Doors, windows and alarms on the way home, from their views. What is not current is never called closed."""
+    def __init__(self, views):
+        self.kinds = {v['kind'] for v in views}
+        now = [v for v in views if v['state'] == 'ok']
+        self.alarms, self.open = ([v['name'] for v in now if v['kind'] == kind and v['value']] for kind in ('alarm', 'opening'))
+        self.unsure = {}   # what is known instead -> names
+        for v in views:
+            if v['state'] != 'ok':
+                self.unsure.setdefault(v['text'], []).append(v['name'])
+
+    def lines(self):
+        said = [f"{title}: {', '.join(names)}." for title, names in (('Alarm', self.alarms), ('Otwarte', self.open)) if names]
+        if self.unsure:
+            said.append('Do sprawdzenia: ' + ', '.join(f"{', '.join(names)} ({text})" for text, names in self.unsure.items()) + '.')
+        return said
+
+    def clear(self):
+        """What may be called checked when lines() is empty."""
+        return [text for kind, text in (('opening', 'drzwi i okna zamknięte'), ('alarm', 'czujniki bez alarmu')) if kind in self.kinds]
+
+
 # --------------------------------------------------------------------------- listening
 
 class Monitor:
@@ -331,6 +354,11 @@ class Monitor:
             state = 'ok' if current else 'old'
             text = said(sensor, value) if current else f'ostatnio {said(sensor, value)}, ' + ('nie wiadomo kiedy' if kept else _ago(age))
         return {'id': sensor.id, 'name': sensor.name, 'kind': sensor.kind, 'state': state, 'value': value, 'text': text}
+
+    def at_closing(self):
+        """None when the owner picked no sensor for it."""
+        views = [self.view(s) for s in self.config.sensors if s.closing and s.kind in ('opening', 'alarm')] if self.config.enabled else []
+        return Closing(views) if views else None
 
     def snapshot(self):
         return {'enabled': self.config.enabled, 'connected': self.connected, 'problem': self.problem,

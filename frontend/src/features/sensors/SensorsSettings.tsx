@@ -8,7 +8,7 @@ import '../switches/switches.css'
 import './sensors.css'
 
 const newSensor = (): Sensor => ({ id: Math.random().toString(36).slice(2, 10).padEnd(8, '0'), name: '', kind: 'temperature', topic: '', field: '', unit: '', on_value: 'ON', off_value: 'OFF', availability_topic: '', max_age_minutes: 30,
-  alert: { enabled: false, low: null, high: null, minutes: 0, from_time: '', to_time: '', lost: false } })
+  alert: { enabled: false, low: null, high: null, minutes: 0, from_time: '', to_time: '', lost: false }, closing: false })
 
 /** The broker and the sensors JARVIS reads from it. Reading only. */
 export function SensorsSettings({ credential, onUnauthorized }: { credential: string; onUnauthorized: () => void }) {
@@ -99,6 +99,7 @@ export function SensorsSettings({ credential, onUnauthorized }: { credential: st
           {field(at('available'), 'Temat dostępności (opcjonalnie)', sensor.availability_topic, availability_topic => change(sensor.id, { availability_topic }), 'Czujnik wysyła tam online albo offline. Dzięki temu JARVIS wie, że zamknięte drzwi nadal są zamknięte.')}
           {number(at('age'), 'Aktualny przez (min)', sensor.max_age_minutes, 1440, max_age_minutes => change(sensor.id, { max_age_minutes }), 'Starszy odczyt JARVIS poda jako ostatni znany, a nie obecny.')}
         </div>
+        {(sensor.kind === 'opening' || sensor.kind === 'alarm') && <label className="gate-check"><input type="checkbox" checked={sensor.closing} disabled={busy} onChange={event => change(sensor.id, { closing: event.target.checked })} />Sprawdzaj przy zamykaniu warsztatu i w raporcie wieczornym</label>}
         {alertFields(sensor, at, words)}
         <div className="gate-actions"><button type="button" className="button subtle" disabled={busy} onClick={() => put({ sensors: config.sensors.filter(s => s.id !== sensor.id) })}><Trash2 aria-hidden="true" />Usuń {label}</button></div>
       </fieldset>

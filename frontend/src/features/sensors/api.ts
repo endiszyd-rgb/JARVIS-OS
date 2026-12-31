@@ -5,7 +5,7 @@ export interface Reading { id: string; name: string; kind: Kind; state: 'ok' | '
 export interface Snapshot { enabled: boolean; connected: boolean; problem: string | null; sensors: Reading[] }
 export interface Alert { enabled: boolean; low: number | null; high: number | null; minutes: number; from_time: string; to_time: string; lost: boolean }
 export interface Sensor {
-  id: string; name: string; kind: Kind; topic: string; field: string; unit: string; on_value: string; off_value: string; availability_topic: string; max_age_minutes: number; alert: Alert
+  id: string; name: string; kind: Kind; topic: string; field: string; unit: string; on_value: string; off_value: string; availability_topic: string; max_age_minutes: number; alert: Alert; closing: boolean
 }
 export interface Config { enabled: boolean; host: string; port: number; username: string; password: string; password_set?: boolean; sensors: Sensor[] }
 export interface Stored { config: Config; revision: number }
