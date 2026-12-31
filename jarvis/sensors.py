@@ -91,6 +91,8 @@ class Sensor(Strict):
             raise ValueError('oba stany czujnika mają tę samą wartość')
         if self.alert.enabled and self.kind not in WORDS and self.alert.low is None and self.alert.high is None:
             raise ValueError('podaj, przy jakiej wartości powiadomić')
+        if self.alert.enabled and self.alert.lost and self.kind in WORDS and not self.availability_topic:   # it reports only changes: its silence is normal
+            raise ValueError(f'{self.name}: wpisz temat dostępności albo wyłącz powiadomienie o braku odpowiedzi, bo bez niego JARVIS nie pozna, że czujnik zamilkł')
         return self
 
 

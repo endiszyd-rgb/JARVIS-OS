@@ -3,7 +3,8 @@
 - told once, and again only after it was really over and not sooner than QUIET after the previous one;
 - a temperature counts only while it is current. An open door or an alarm reports only changes, so its last word counts, and the message says how old it is;
 - what is unknown neither starts nor ends anything, and time without a connection is not counted as time open;
-- a sensor that went silent is told only when the owner asked for it. A lost broker is one message, not one for every sensor.
+- a sensor that went silent is told only when the owner asked for it, at most once in LOST_QUIET. A lost broker is one message, not one for every sensor;
+  once it is back, every sensor has its usual time to report.
 This is a convenience, not an alarm system: it needs JARVIS, the broker, the network and the phone to work.
 """
 import re
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ON_OFF = ('opening', 'motion', 'alarm')
 CHECK_SECONDS = 10
 QUIET = 15 * 60
+LOST_QUIET = 6 * 3600   # a sensor that reports more rarely than its readings stay current must not send a message every time
 LOST_AT_LEAST = 5       # minutes; restarting a broker or a router is not news
 SLEPT = 120             # seconds without a check: the computer slept, so nothing is known about that time
 MARGIN = {'temperature': 0.5, 'humidity': 2.0}   # how far back from the limit it has to come to be over
@@ -60,12 +62,12 @@ class _State:
     def __init__(self, sensor, clock):
         self.sensor, self.well = sensor, clock
         self.since = self.told = self.told_at = None   # when it began; what was told; when
-        self.lost = False
+        self.lost, self.lost_at = None, None   # None, 'sensor' or 'broker': what was told about its silence; when
 
 
 class Alerts:
     def __init__(self):
-        self.states, self.last = {}, None
+        self.states, self.last, self.broker_at = {}, None, None
 
     def check(self, sensors, connected, seen, clock, hour):
         """New notifications as (title, body, tag). ``seen(sensor)``: its view and its raw reading (value, arrived at, kept) or None."""
@@ -82,6 +84,8 @@ class Alerts:
             if state is None or state.sensor != sensor:
                 state = _State(sensor, clock)
             self.states[sensor.id] = state
+            if connected and state.lost == 'broker':
+                state.lost, state.well = None, clock
             view, reading = seen(sensor)
             text = self._limit(state, view, reading, clock, hour)
             if text:
@@ -89,11 +93,15 @@ class Alerts:
             if self._silent(state, view, reading, clock):
                 silent.append((state, view))
         if silent and not connected:
-            affected = [s for s in self.states.values() if s.sensor.alert.lost]   # also those whose own time has not run out yet
-            for state in affected:
-                state.lost = True
-            news.append(('Czujniki', 'Nie mam połączenia z brokerem. Nie wiem, co pokazują: ' + ', '.join(s.sensor.name for s in affected) + '.', 'sensors-broker'))
-        elif silent:
+            if self.broker_at is None or clock - self.broker_at >= LOST_QUIET:
+                self.broker_at = clock
+                affected = [s for s in self.states.values() if s.sensor.alert.lost]   # also those whose own time has not run out yet
+                for state in affected:
+                    state.lost = 'broker'
+                news.append(('Czujniki', 'Nie mam połączenia z brokerem. Nie wiem, co pokazują: ' + ', '.join(s.sensor.name for s in affected) + '.', 'sensors-broker'))
+        else:
+            for state, _ in silent:
+                state.lost, state.lost_at = 'sensor', clock
             news += [(s.sensor.name, f"Brak aktualnego odczytu od {int((clock - s.well) // 60)} min: {view['text']}.", 'sensor-' + s.sensor.id) for s, view in silent]
         return news
 
@@ -139,16 +147,15 @@ class Alerts:
 
     @staticmethod
     def _silent(state, view, reading, clock):
-        """True once, when the owner wants to know and there was no usable reading for longer than one stays current."""
+        """True when the owner wants to know and there was no usable reading for longer than one stays current, and it was not told yet."""
         sensor = state.sensor
         if sensor.kind in ON_OFF:
             well = clock if view['state'] not in ('offline', 'error') else None
         else:
             well = reading[1] if view['state'] == 'ok' else None
         if well is not None:
-            state.well, state.lost = max(state.well, well), False
+            state.well, state.lost = max(state.well, well), None
             return False
-        if not sensor.alert.lost or state.lost or clock - state.well < max(LOST_AT_LEAST, sensor.max_age_minutes) * 60:
+        if not sensor.alert.lost or state.lost or state.lost_at is not None and clock - state.lost_at < LOST_QUIET:
             return False
-        state.lost = True
-        return True
+        return clock - state.well >= max(LOST_AT_LEAST, sensor.max_age_minutes) * 60

@@ -1,11 +1,12 @@
 ## Niewydane — powiadomienia z czujników, CL-303 część 2 (2026-12-31)
 
 - Ustawienia → Czujniki: przy każdym czujniku można włączyć powiadomienie na telefon: temperatura poniżej albo powyżej granicy, otwarte drzwi, ruch, alarm. Opcjonalnie dopiero po podanym czasie („drzwi otwarte 10 min”) i tylko w podanych godzinach („od 20:00 do 06:00”). Domyślnie wyłączone.
-- Osobny wybór: powiadom, gdy czujnik przestanie odpowiadać. Zerwane połączenie z brokerem to jedna wiadomość, a nie osobna dla każdego czujnika.
+- Osobny wybór: powiadom, gdy czujnik przestanie odpowiadać. Zerwane połączenie z brokerem to jedna wiadomość, a nie osobna dla każdego czujnika. O ciszy JARVIS mówi najwyżej raz na 6 godzin.
 - Bez zalewania telefonu: powiadomienie przychodzi raz, a następne dopiero, gdy stan naprawdę minął, i nie wcześniej niż po 15 minutach. Nieaktualna temperatura nie wywołuje powiadomienia o mrozie. Po uśpieniu komputera czas liczy się od nowa.
 - Każde powiadomienie zostaje też na liście w widoku Powiadomienia. JARVIS nadal niczego nie wysyła przez MQTT.
+- **Poprawki po przeglądzie kodu:** czujnik, który nie wrócił po awarii brokera, jest zgłaszany; czujnik nadający rzadko nie wysyła wiadomości po każdym odczycie; przy drzwiach, ruchu i alarmie powiadomienie o braku odpowiedzi wymaga tematu dostępności, bo bez niego nic by nie dawało.
 
-Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`, 24), vitest 249, typecheck i build PASS. Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
+Wykonane kontrole: pytest **1744 PASS / 90 skip** na Windows, w czterech równoległych częściach (nowe `tests/test_sensor_alerts.py`), vitest 249, typecheck i build PASS. Po poprawkach z przeglądu: testy czujników 63 PASS oraz pełny zestaw na lokalnej gałęzi próbnej łączącej szkice 32, 33 i 34 (pytest **1797 PASS / 90 skip**, vitest 263). Ustawienia obejrzane na ekranie komputera i w szerokości telefonu.
 
 Ograniczenia: NOT_RUN na prawdziwym telefonie i z prawdziwymi czujnikami. Po ponownym uruchomieniu JARVIS-a trwający stan zostanie zgłoszony jeszcze raz. Bez prądu, internetu, brokera albo JARVIS-a powiadomienie nie przyjdzie, więc to nie jest system alarmowy.
 

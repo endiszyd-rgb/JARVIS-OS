@@ -149,13 +149,52 @@ def test_a_silent_sensor_is_told_when_the_owner_wants_it():
     assert title == 'Temperatura hala' and 'Brak aktualnego odczytu od 30 min' in body
     bench.wait(300)
     assert bench.news() == []
-    bench.say('hall1', 18.0)
-    bench.wait(31)
-    assert len(bench.news()) == 1
     quiet = Bench(hall(low=5))
     quiet.say('hall1', 18.0)
     quiet.wait(300)
     assert quiet.news() == []
+
+
+def test_a_sensor_that_reports_rarely_does_not_flood_the_phone():
+    bench = Bench(hall(low=5, lost=True))
+    for _ in range(5):   # once an hour, current for half an hour
+        bench.say('hall1', 18.0)
+        bench.wait(60)
+    assert len(bench.news()) == 1
+    bench.wait(sensor_alerts.LOST_QUIET / 60)
+    assert len(bench.news()) == 1  # really silent: told again after the pause
+
+
+def test_a_sensor_that_does_not_come_back_with_the_broker_is_told():
+    bench = Bench(hall(low=5, lost=True), {**HALL, 'id': 'hall2', 'name': 'Temperatura biuro', 'availability_topic': '', 'alert': {'enabled': True, 'low': 5, 'lost': True}})
+    bench.say('hall1', 18.0)
+    bench.say('hall2', 18.0)
+    bench.monitor._forget()
+    bench.wait(60)
+    assert [title for title, _, _ in bench.news()] == ['Czujniki']
+    bench.monitor.connected = True
+    bench.say('hall1', 18.0)
+    bench.wait(29, 'hall1')
+    assert bench.news() == []
+    bench.wait(2, 'hall1')
+    assert [title for title, _, _ in bench.news()] == ['Temperatura biuro']
+
+
+def test_a_broker_that_comes_and_goes_does_not_flood_the_phone():
+    bench = Bench(hall(low=5, lost=True))
+    for _ in range(4):
+        bench.monitor.connected = True
+        bench.say('hall1', 18.0)
+        bench.monitor._forget()
+        bench.wait(60)
+    assert len(bench.news()) == 1
+
+
+@pytest.mark.parametrize('kind', sensor_alerts.ON_OFF)
+def test_silence_cannot_be_promised_for_a_sensor_that_would_not_show_it(kind):
+    with pytest.raises(ValueError, match='temat dostępności'):
+        sensors.Sensor(**{**door(lost=True), 'kind': kind, 'availability_topic': ''})
+    sensors.Sensor(**{**door(lost=True), 'kind': kind})
 
 
 def test_a_closed_door_is_not_a_silent_sensor():
